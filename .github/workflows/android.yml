@@ -198,6 +198,14 @@ jobs:
       run: |
         VERSION="$(node -p "require('./mobile/package.json').version")"
         bash .github/qa/android_smoke.sh dist/BackTrace-android.apk io.github.ayushagarwalcode.backtrace true "$VERSION"
+    - name: Save native UI diagnostics on failure
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: failed-native-ui-diagnostics
+        path: ${{ runner.temp }}/jarvis-ui-diagnostics/
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Upload APK artifacts
       uses: actions/upload-artifact@v4
       with:

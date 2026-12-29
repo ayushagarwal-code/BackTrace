@@ -2,6 +2,12 @@
 # Run the exact signed release candidate on a stock API 34 emulator; verify upgrade and offline relaunch.
 set -euo pipefail
 APK="$1"; EXPECTED_PACKAGE="$2"; SIGN_REQUIRED="$3"; EXPECTED_VERSION="$4"
+DIAGNOSTICS="$RUNNER_TEMP/jarvis-ui-diagnostics"
+mkdir -p "$DIAGNOSTICS"
+# OCR is a second actual-content check if native WebView accessibility lags.
+if ! command -v tesseract >/dev/null; then
+  sudo apt-get update -qq && sudo apt-get install -y tesseract-ocr
+fi
 AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
 APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
 [[ -x "$AAPT" && -x "$APKSIGNER" && -f "$APK" ]]
@@ -47,7 +53,9 @@ adb shell input keyevent 82
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+launch_count=0
 launch() {
+  launch_count=$((launch_count+1))
   local component
   component="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PACKAGE" | tr -d '\r' | tail -1)"
   [[ "$component" == "$PACKAGE/"* ]] || { echo "Missing launcher: $component"; return 1; }
@@ -56,17 +64,40 @@ launch() {
   sleep 6
   adb shell pidof "$PACKAGE" | grep -Eq '[0-9]'
   adb shell dumpsys activity activities | grep -E '(topResumedActivity|mResumedActivity)' | grep -F "$PACKAGE"
-  # Capture the actual visible native UI for a real-user sanity check. The app must expose a WebView.
-  adb shell uiautomator dump /sdcard/jarvis-ui.xml
-  adb pull /sdcard/jarvis-ui.xml "$RUNNER_TEMP/jarvis-ui.xml" >/dev/null
-  python3 - "$RUNNER_TEMP/jarvis-ui.xml" "$PACKAGE" <<'PYUI'
-import sys, xml.etree.ElementTree as ET
-root=ET.parse(sys.argv[1]).getroot()
-nodes=[n for n in root.iter('node') if n.get('package')==sys.argv[2]]
-assert any(n.get('class')=='android.webkit.WebView' for n in nodes), 'No visible app WebView'
-assert any((n.get('text') or n.get('content-desc') or '').strip() for n in nodes), 'Blank/unlabeled native WebView'
-PYUI
-  adb exec-out screencap -p > "$RUNNER_TEMP/jarvis-native-screen.png"
+  # The UI can take longer than the launcher, especially after a clean install.
+  # Capture both actual screen pixels and accessibility nodes before every check.
+  # Keep a bounded retry window, and save evidence on failure.
+  local visible=0 attempt=0 base deadline=$((SECONDS+45)) remaining
+  while (( SECONDS < deadline )); do
+    attempt=$((attempt+1))
+    base="$DIAGNOSTICS/launch-${launch_count}-attempt-${attempt}"
+    remaining=$((deadline-SECONDS))
+    timeout "$remaining" adb exec-out screencap -p > "$base.png" || true
+    remaining=$((deadline-SECONDS))
+    (( remaining > 0 )) || break
+    if timeout "$remaining" adb shell uiautomator dump /sdcard/jarvis-ui.xml >/dev/null; then
+      remaining=$((deadline-SECONDS))
+      (( remaining > 0 )) || break
+      if timeout "$remaining" adb pull /sdcard/jarvis-ui.xml "$base.xml" >/dev/null; then
+        remaining=$((deadline-SECONDS))
+        (( remaining > 0 )) || break
+        if timeout "$remaining" python3 .github/qa/verify_backtrace_ui.py "$base.xml" "$base.png" "$PACKAGE" > "$base.txt" 2>&1; then
+          cat "$base.txt"
+          visible=1
+          break
+        fi
+        cat "$base.txt"
+      fi
+    fi
+    remaining=$((deadline-SECONDS))
+    (( remaining > 0 )) || break
+    sleep "$((remaining < 4 ? remaining : 4))"
+  done
+  if [[ "$visible" != 1 ]]; then
+    adb logcat -d -s chromium AndroidRuntime Capacitor > "$DIAGNOSTICS/webview.log" || true
+    echo 'Visible BackTrace UI did not prove readiness within 45 seconds.'
+    return 1
+  fi
   # A process can stay alive after an Activity crash; check the crash buffer too.
   if adb logcat -b crash -d | grep -F "Process: $PACKAGE,"; then return 1; fi
 }
