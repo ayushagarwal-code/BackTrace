@@ -1,0 +1,20 @@
+{
+  "name": "backtrace-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BackTrace offline-ready PWA and Capacitor Android companion with native ACTION_SEND Share Sheet visual and text source matching.",
+  "scripts": {
+    "build": "node scripts/copy-www.mjs",
+    "sync:www": "node scripts/copy-www.mjs",
+    "cap:add:android": "npx cap add android",
+    "cap:sync": "node scripts/copy-www.mjs && npx cap sync android",
+    "patch:android": "python3 android_patch/patch_android.py --android-dir android"
+  },
+  "dependencies": {
+    "@capacitor/core": "6.2.0",
+    "@capacitor/android": "6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.0"
+  }
+}

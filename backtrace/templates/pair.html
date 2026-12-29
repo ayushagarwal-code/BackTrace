@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0D1117">
+  <title>Pair Device — {{ app_name }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="pair-body">
+  <main class="pair-card" aria-labelledby="pairTitle">
+    <div class="pair-brand">
+      <span class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="4"/>
+          <circle cx="11" cy="11" r="4"/>
+          <path d="M14 14l4 4"/>
+        </svg>
+      </span>
+      <div>
+        <h1 id="pairTitle" class="pair-title">{{ app_name }}</h1>
+        <p class="pair-subtitle">Enter the 6-digit pairing PIN displayed on your PC to connect securely.</p>
+      </div>
+    </div>
+
+    {% if error %}
+    <div class="inline-alert alert-err" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form class="pair-form" method="post" action="/pair">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="field-group">
+        <label class="field-label" for="deviceNameInput">Device name</label>
+        <input id="deviceNameInput" class="text-input" name="device_name" type="text" placeholder="e.g. Study Tablet" maxlength="80" autocomplete="off" required>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="pinInput">6-digit pairing PIN</label>
+        <input id="pinInput" class="text-input pin-input" name="pin" type="text" inputmode="numeric" placeholder="000000" maxlength="12" autocomplete="one-time-code" required>
+      </div>
+
+      <button class="btn btn-primary btn-full" type="submit">Pair &amp; Unlock</button>
+    </form>
+
+    <p class="pair-footnote">Protected by HttpOnly SameSite cookies, CSRF verification, and rate-limited PIN attempts. Files never leave your PC without permission.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https:; object-src 'none'; base-uri 'self';">
+  <meta name="theme-color" content="#0D1117" id="meta-theme-color">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BackTrace">
+  <title>BackTrace — Trace Any Screenshot to Its Exact Source</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="6.5"/>
+            <path d="m20 20-4.2-4.2"/>
+            <circle cx="11" cy="11" r="2.2"/>
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <div class="brand-row">
+            <h1 class="brand-title">BackTrace</h1>
+            <span class="mode-pill" id="header-mode-pill">Demo</span>
+          </div>
+          <p class="brand-sub" id="header-subtitle">Trace any screenshot · v1.0.0</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="btn-header-scan" aria-label="Scan a screenshot" title="Scan a screenshot">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7V5a2 2 0 0 1 2-2h2"/>
+            <path d="M16 3h2a2 2 0 0 1 2 2v2"/>
+            <path d="M20 17v2a2 2 0 0 1-2 2h-2"/>
+            <path d="M8 21H6a2 2 0 0 1-2-2v-2"/>
+            <path d="M7 12h10"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btn-theme-toggle" aria-label="Switch to light theme" title="Switch to light theme" aria-pressed="false">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+            <path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content" id="main-content">
+      <!-- TAB 1: HOME -->
+      <section id="panel-home" class="tab-panel" role="tabpanel" aria-label="Home">
+        <div id="home-root" class="stack-lg"></div>
+      </section>
+
+      <!-- TAB 2: SEARCH -->
+      <section id="panel-search" class="tab-panel" role="tabpanel" aria-label="Search" hidden>
+        <div id="search-root" class="stack-lg"></div>
+      </section>
+
+      <!-- TAB 3: SCAN -->
+      <section id="panel-scan" class="tab-panel" role="tabpanel" aria-label="Scan" hidden>
+        <div id="scan-root" class="stack-lg"></div>
+      </section>
+
+      <!-- TAB 4: ACTIVITY -->
+      <section id="panel-activity" class="tab-panel" role="tabpanel" aria-label="Activity" hidden>
+        <div id="activity-root" class="stack-lg"></div>
+      </section>
+
+      <!-- TAB 5: SETTINGS -->
+      <section id="panel-settings" class="tab-panel" role="tabpanel" aria-label="Settings" hidden>
+        <div id="settings-root" class="stack-lg"></div>
+      </section>
+    </main>
+
+    <!-- 5-Tab Bottom Navigation -->
+    <nav class="bottom-nav" role="tablist" aria-label="Primary navigation">
+      <button type="button" class="nav-tab is-active" role="tab" aria-selected="true" data-tab="home">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+        </span>
+        <span class="nav-label">Home</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="search">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="m20 20-3.5-3.5"/>
+          </svg>
+        </span>
+        <span class="nav-label">Search</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="scan">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V5a2 2 0 0 1 2-2h2"/>
+            <path d="M16 3h2a2 2 0 0 1 2 2v2"/>
+            <path d="M20 17v2a2 2 0 0 1-2 2h-2"/>
+            <path d="M8 21H6a2 2 0 0 1-2-2v-2"/>
+            <path d="M7 12h10"/>
+          </svg>
+        </span>
+        <span class="nav-label">Scan</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="activity">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h4l3-7 4 14 3-7h4"/>
+          </svg>
+          <span class="nav-badge" id="badge-activity" hidden>0</span>
+        </span>
+        <span class="nav-label">Activity</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="settings">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </span>
+        <span class="nav-label">Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Source Match Detail Modal -->
+  <div class="modal-backdrop" id="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title" hidden>
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div class="modal-head-copy">
+          <h2 id="detail-modal-title">Match Details</h2>
+          <p class="modal-sub" id="detail-modal-sub">Exact locator &amp; fingerprint breakdown</p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-detail" aria-label="Close match details">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body" id="detail-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 2-Tap Reset Local State Confirmation Modal -->
+  <div class="modal-backdrop" id="clear-modal" role="dialog" aria-modal="true" aria-labelledby="clear-modal-title" hidden>
+    <div class="modal-sheet modal-sheet-sm">
+      <div class="modal-head">
+        <h2 id="clear-modal-title">Reset Local App Data?</h2>
+        <button type="button" class="icon-btn" id="btn-close-clear" aria-label="Cancel reset">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body stack-md">
+        <p class="body-muted">This removes your saved PC address, imported offline index JSON, and match history from this device. The built-in Demo Study Library stays ready to browse.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-flex" id="btn-cancel-clear">Cancel</button>
+          <button type="button" class="btn btn-danger btn-flex" id="btn-confirm-clear">Reset Everything</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="scan-file-input" class="sr-only" accept="image/png,image/jpeg,image/webp,image/*">
+  <input type="file" id="index-file-input" class="sr-only" accept=".json,application/json">
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+
+  <script src="./demo-data.js" defer></script>
+  <script src="./engine.js" defer></script>
+  <script src="./store.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

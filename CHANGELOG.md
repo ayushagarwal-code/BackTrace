@@ -1,0 +1,11 @@
+# Changelog
+
+## v1.0.0 — 2026-12-29
+
+### Added
+- Multi-format incremental library indexer covering PDF (per-page text and embedded diagram extraction via `pypdf` with `PyPDF2` fallback), DOCX/PPTX (hardened ZIP/XML parser rejecting DTD/XXE and zip bombs over 100x), Markdown/TXT/HTML (heading-chunked), images (`PNG`/`JPG`/`WEBP`/`BMP` with 64-bit `dHash`, `aHash`, center-crop hashes, 4x4 RGB tile signature, color histogram, and optional OpenCV ORB features), and videos (optional `cv2`/`ffmpeg` frame sampling with graceful metadata fallback).
+- Hybrid reverse source finder blending perceptual visual similarity and BM25/IDF text matching, with optional `pytesseract` OCR fallback, confidence badges, safe highlighted snippets, and authorized downloads.
+- Pure in-memory fictional Demo Study Library (Pillow diagrams, pure-Python PDF 1.4, stdlib DOCX/PPTX, Markdown notes, lecture frame, and cropped/JPEG-compressed screenshot probe).
+- Linear x Raycast inspired Dark default UI (`#0D1117` / `#161B22` / `#21262D` / `#7C6FF7`) and crisp Light toggle (`#f6f8fa` / `#ffffff` / `#edf0f4`), zero-FOUC theme loader, collapsible sidebar, mobile bottom nav, `Ctrl+K` / `/` Command Palette, and built-in `? Guide` modal.
+- Tailscale/LAN pairing mode (`--host 0.0.0.0`) with CSPRNG 6-digit PIN, per-IP rate limiting, `HttpOnly` `SameSite=Lax` HMAC cookies, CSRF protection, Host allowlist, Origin checks, strict CSP, and compact offline JSON index export.
+- JSON, CSV (formula-safe), Markdown, and standalone HTML (CSP SHA-256 style hash) report exports, plus `cp1252`-safe CLI commands, `backtrace_launcher.py`, and `StartBackTrace.bat`.

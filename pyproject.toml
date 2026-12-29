@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "backtrace-finder"
+version = "1.0.0"
+description = "Local-first PC + Tailscale/LAN reverse-screenshot source finder for PDFs, DOCX, PPTX, Markdown, images, and video frames."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "ayushagarwal-code" }]
+requires-python = ">=3.10"
+dependencies = [
+  "flask>=3.0",
+  "pypdf>=4.0",
+  "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+vision = [
+  "opencv-python-headless>=4.9",
+  "numpy>=1.26",
+]
+ocr = [
+  "pytesseract>=0.3.10",
+]
+dev = [
+  "pyinstaller>=6.6",
+]
+
+[project.scripts]
+backtrace = "backtrace.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ayushagarwal-code/BackTrace"
+Repository = "https://github.com/ayushagarwal-code/BackTrace"
+Issues = "https://github.com/ayushagarwal-code/BackTrace/issues"
+
+[tool.setuptools.packages.find]
+include = ["backtrace*"]
+
+[tool.setuptools.package-data]
+backtrace = ["templates/*.html", "static/*"]
