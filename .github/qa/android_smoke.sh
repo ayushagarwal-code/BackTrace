@@ -17,8 +17,16 @@ fi
 sudo chmod a+rw /dev/kvm
 # sdkmanager may close stdin when finished; do not use a pipe that fails on SIGPIPE.
 sdkmanager 'emulator' 'system-images;android-34;google_apis;x86_64'
-printf 'no\n' | avdmanager create avd --force --name jarvis-qa --package 'system-images;android-34;google_apis;x86_64'
+# Pin both tools to one AVD directory. Runner images may set legacy
+# SDK/home variables differently for avdmanager and emulator.
+unset ANDROID_SDK_HOME
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --force --name jarvis-qa --path "$ANDROID_AVD_HOME/jarvis-qa.avd" --device pixel_2 --package 'system-images;android-34;google_apis;x86_64' </dev/null
 EMULATOR="$ANDROID_HOME/emulator/emulator"
+test -f "$ANDROID_AVD_HOME/jarvis-qa.ini" || { echo "AVD definition was not created"; ls -la "$ANDROID_AVD_HOME"; exit 1; }
+"$EMULATOR" -list-avds | grep -Fx jarvis-qa
 "$EMULATOR" -avd jarvis-qa -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
 EMULATOR_PID=$!
 cleanup() { adb emu kill >/dev/null 2>&1 || true; kill "$EMULATOR_PID" 2>/dev/null || true; }
