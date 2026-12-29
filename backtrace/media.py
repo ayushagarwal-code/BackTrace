@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -43,6 +44,11 @@ except Exception:
         _pypdf_mod = None
         _PDF_BACKEND = "none"
 
+try:
+    import pypdfium2
+except ImportError:
+    pypdfium2 = None
+
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 _ALLOWED_IMAGE_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "BMP", "TIFF"})
 _THUMB_MAX_SIZE = (360, 220)
@@ -53,10 +59,11 @@ def detect_capabilities() -> Dict[str, Any]:
     ffmpeg_path = shutil.which("ffmpeg")
     tesseract_bin = shutil.which("tesseract")
     ocr_available = bool(pytesseract is not None and tesseract_bin)
-    video_backend = "opencv" if cv2 is not None else ("ffmpeg" if ffmpeg_path else "none")
+    video_backend = "ffmpeg" if ffmpeg_path else ("opencv" if cv2 is not None else "none")
     return {
         "pdf_backend": _PDF_BACKEND,
         "pdf_available": _pypdf_mod is not None,
+        "pdf_render_available": pypdfium2 is not None,
         "docx_available": True,
         "pptx_available": True,
         "image_available": True,
@@ -95,6 +102,10 @@ def _open_image_safe(source: bytes | Path) -> Image.Image:
                 if w <= 0 or h <= 0 or (w * h) > MAX_IMAGE_PIXELS:
                     raise SecurityError("Image dimensions exceed safety limit.")
                 img = ImageOps.exif_transpose(raw)
+                if "A" in img.getbands() or "transparency" in img.info:
+                    rgba = img.convert("RGBA")
+                    img = Image.new("RGBA", rgba.size, "white")
+                    img.alpha_composite(rgba)
                 img = img.convert("RGB")
                 img.load()
                 return img
@@ -206,6 +217,81 @@ def compute_color_histogram(img: Image.Image) -> Optional[List[float]]:
         return None
 
 
+def image_has_detail(img: Image.Image) -> bool:
+    """Reject flat tiles and smooth gradients, not simply low-contrast text."""
+    sample = img.convert("RGB").resize((32, 32), Image.Resampling.LANCZOS)
+    pixels = list(sample.getdata())
+    # Second difference rejects smooth linear gradients. A structured screenshot
+    # has local changes in at least a handful of sampled pixels.
+    for step, offsets in ((1, (range(32), range(1, 31))), (32, (range(1, 31), range(32)))):
+        count = 0
+        for y in offsets[0]:
+            for x in offsets[1]:
+                i = y * 32 + x
+                if max(abs(pixels[i-step][c] + pixels[i+step][c] - 2*pixels[i][c]) for c in range(3)) >= 9:
+                    count += 1
+                    if count >= 4:
+                        return True
+    return False
+
+
+def render_pdf_page(document: Any, index: int) -> Optional[Image.Image]:
+    """Render vector and raster content locally at a bounded resolution."""
+    try:
+        page = document[index]
+        try:
+            w, h = page.get_size()
+            if not all(math.isfinite(d) and d > 0 for d in (w, h)):
+                return None
+            bitmap = page.render(scale=min(2.0, 1024 / max(w, h)))
+            try:
+                return bitmap.to_pil().convert("RGB").copy()
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    except Exception:
+        return None
+
+
+def visual_regions(img: Image.Image) -> List[Dict[str, Any]]:
+    """Bounded, overlapping crop fingerprints, including non-white content bands."""
+    w, h = img.size
+    if min(w, h) < 32:
+        return []
+    boxes = [(int(w*a), int(h*b), int(w*c), int(h*d)) for a,b,c,d in
+             ((.06,.12,.94,.94), (.06,.28,.94,.94), (.06,.06,.94,.72),
+              (.12,.12,.88,.88))]
+    # Documents often have a heading separated from the diagram by blank space.
+    tiny = img.convert("RGB").resize((96, 96), Image.Resampling.BILINEAR)
+    pixels = list(tiny.getdata())
+    occupied = []
+    for y in range(96):
+        xs = [x for x in range(96) if min(pixels[y*96+x]) < 220]
+        occupied.append(xs)
+    bands = []
+    start = None
+    for y in range(97):
+        if y < 96 and occupied[y]:
+            if start is None:
+                start = y
+        elif start is not None:
+            if y - start >= 8:
+                xs = [x for row in occupied[start:y] for x in row]
+                bands.append((max(0,min(xs)-3)*w//96, max(0,start-3)*h//96,
+                              min(96,max(xs)+4)*w//96, min(96,y+3)*h//96))
+            start = None
+    boxes += sorted(bands, key=lambda box: (box[2]-box[0])*(box[3]-box[1]), reverse=True)[:3]
+    result = []
+    for box in dict.fromkeys(boxes):
+        if box[2]-box[0] < 24 or box[3]-box[1] < 24:
+            continue
+        fp = extract_visual_fingerprint(img.crop(box))
+        if fp["has_detail"]:
+            result.append(fp)
+    return result
+
+
 def extract_visual_fingerprint(source: bytes | Path | Image.Image) -> Dict[str, Any]:
     """Compute full visual fingerprint dictionary from bytes, Path, or PIL Image."""
     if isinstance(source, Image.Image):
@@ -220,6 +306,7 @@ def extract_visual_fingerprint(source: bytes | Path | Image.Image) -> Dict[str, 
     orb_count, orb_digest = compute_orb_features(img)
     hist = compute_color_histogram(img)
     return {
+        "has_detail": image_has_detail(img),
         "width": img.size[0],
         "height": img.size[1],
         "dhash": dhash,
@@ -305,6 +392,8 @@ def histogram_similarity(hist_a: List[float], hist_b: List[float]) -> float:
 
 def compute_visual_similarity(query_fp: Dict[str, Any], candidate_fp: Dict[str, Any]) -> Tuple[float, str]:
     """Combine dHash, aHash, crop-hash, 4x4 tile cosine, and color histogram into [0, 1]."""
+    if query_fp.get("has_detail") is False:
+        return 0.0, ""
     c_dhash = str(candidate_fp.get("dhash") or "")
     c_ahash = str(candidate_fp.get("ahash") or "")
     q_dhash = str(query_fp.get("dhash") or "")
@@ -341,14 +430,17 @@ def compute_visual_similarity(query_fp: Dict[str, Any], candidate_fp: Dict[str, 
     # Weighted blend tuned for resized, JPEG-recompressed, and lightly cropped screenshots.
     score = (0.45 * d_sim) + (0.20 * a_sim) + (0.20 * tile_sim) + (0.15 * hist_sim)
 
-    # Slight boost when ORB keypoint counts indicate structured diagram/slide content and hashes align.
-    q_orb = int(query_fp.get("orb_count") or 0)
-    c_orb = int(candidate_fp.get("orb_count") or 0)
-    orb_bonus = 0.0
-    if q_orb >= 12 and c_orb >= 12 and best_d_dist <= 14:
-        orb_ratio = min(q_orb, c_orb) / float(max(q_orb, c_orb))
-        orb_bonus = 0.04 * orb_ratio
-    final_score = max(0.0, min(1.0, score + orb_bonus))
+    # Tile/palette similarities do not establish a structural match. Keep weak
+    # hash overlap below the normal visual result threshold. The same contract
+    # is used by the offline JavaScript matcher.
+    if best_d_dist > 23 or a_dist > 35:
+        score = min(score, 0.54)
+    elif best_d_dist > 16 or a_dist > 26:
+        score = min(score, 0.72)
+    if not (q_tiles and c_tiles and q_hist and c_hist):
+        score = min(score, 0.72)
+    # ORB counts alone do not establish geometric correspondence.
+    final_score = 0.0 if candidate_fp.get("has_detail") is False else max(0.0, min(1.0, score))
 
     # Build human-readable match reason.
     bits_diff = best_d_dist
@@ -362,6 +454,13 @@ def compute_visual_similarity(query_fp: Dict[str, Any], candidate_fp: Dict[str, 
         reason = f"Partial palette & framing similarity ({int(round(hist_sim * 100))}% color, {int(round(tile_sim * 100))}% tile)"
     else:
         reason = f"Low visual overlap (dHash {bits_diff}/64 bits diff)"
+    # A page can include several diagrams and region fingerprints. Penalize
+    # region-only evidence slightly, and keep one result per source locator.
+    for variant in candidate_fp.get("visual_regions") or (candidate_fp.get("meta") or {}).get("visual_regions", []):
+        region_score, region_reason = compute_visual_similarity(query_fp, variant)
+        region_score *= 0.98
+        if region_score > final_score:
+            final_score, reason = region_score, "Page/image crop: " + region_reason
     return round(final_score, 4), reason
 
 
@@ -377,16 +476,16 @@ def sample_video_frames(
     interval = max(1, int(interval_seconds))
     limit = max(1, min(int(max_frames), 600))
 
-    if cv2 is not None:
-        frames = _sample_video_opencv(video_path, interval, limit, thumb_dir, thumb_prefix)
-        if frames is not None:
-            return frames, "opencv"
-
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
         frames = _sample_video_ffmpeg(ffmpeg_bin, video_path, interval, limit, thumb_dir, thumb_prefix)
         if frames is not None:
             return frames, "ffmpeg"
+
+    if cv2 is not None:
+        frames = _sample_video_opencv(video_path, interval, limit, thumb_dir, thumb_prefix)
+        if frames is not None:
+            return frames, "opencv"
 
     return [], "unavailable"
 
@@ -421,7 +520,9 @@ def _sample_video_opencv(
                 break
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(rgb)
-            sec = idx / fps
+            sec = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0) / 1000.0
+            if not math.isfinite(sec) or (captured > 0 and sec <= results[-1]["timestamp_sec"]):
+                sec = idx / fps
             fp = extract_visual_fingerprint(img)
             thumb_rel = ""
             if thumb_dir is not None:
@@ -465,10 +566,11 @@ def _sample_video_ffmpeg(
             cmd = [
                 ffmpeg_bin,
                 "-hide_banner",
-                "-loglevel", "error",
+                "-loglevel", "info",
                 "-nostdin",
                 "-i", str(video_path),
-                "-vf", f"fps=1/{interval},scale=640:-2",
+                "-vf", f"setpts=PTS-STARTPTS,select='isnan(prev_selected_t)+gte(t-prev_selected_t,{interval})',scale=640:-2,showinfo",
+                "-vsync", "vfr",
                 "-frames:v", str(max_frames),
                 "-q:v", "5",
                 pattern,
@@ -476,20 +578,27 @@ def _sample_video_ffmpeg(
             proc = subprocess.run(
                 cmd,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                timeout=60,
                 check=False,
                 shell=False,
             )
             if proc.returncode != 0:
                 return None
             frame_files = sorted(Path(tmp).glob("frame_*.jpg"))
+            timestamps = [float(m.group(1)) for m in re.finditer(
+                r"showinfo[^\n]*?pts_time:([0-9.eE+-]+)", proc.stderr or ""
+            )]
+            if len(timestamps) != len(frame_files):
+                return None
             for i, fpath in enumerate(frame_files):
                 try:
                     img = _open_image_safe(fpath)
                 except SecurityError:
                     continue
-                sec = float(i * interval)
+                sec = timestamps[i]
                 fp = extract_visual_fingerprint(img)
                 thumb_rel = ""
                 if thumb_dir is not None:
@@ -500,7 +609,7 @@ def _sample_video_ffmpeg(
                     {
                         "timestamp_sec": round(sec, 2),
                         "timestamp_label": format_timestamp(sec),
-                        "duration_sec": round(len(frame_files) * interval, 2),
+                        "duration_sec": None,
                         "fingerprint": fp,
                         "thumb_name": thumb_rel,
                     }

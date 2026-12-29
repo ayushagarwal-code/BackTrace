@@ -493,6 +493,9 @@
     bar.appendChild(txtInput);
     bar.appendChild(goBtn);
     box.appendChild(bar);
+    if (state.data && state.data.capabilities && !state.data.capabilities.ocr_available) {
+      box.appendChild(el("p", "muted", "OCR unavailable: screenshots can be matched visually, but text inside them is not read. Install Tesseract OCR, add its executable to PATH, and restart BackTrace; or paste visible words above."));
+    }
 
     var demos = (state.data && state.data.demo_queries) || [];
     if (demos.length) {
@@ -526,6 +529,10 @@
       head.appendChild(el("span", "badge badge-ok", res.matches.length + " ranked"));
     }
     panel.appendChild(head);
+    panel.appendChild(el("p", "muted", "Similarity scores are ranking evidence, not probabilities or proof of an exact source."));
+    if (res && Array.isArray(res.notices)) {
+      res.notices.forEach(function (notice) { panel.appendChild(el("p", "muted", notice)); });
+    }
 
     if (res && res.matches && res.matches.length) {
       var list = el("div", "match-list");
@@ -533,6 +540,11 @@
         list.appendChild(buildMatchCard(m));
       });
       panel.appendChild(list);
+    } else if (res) {
+      var noMatch = el("div", "empty-state");
+      noMatch.appendChild(el("h3", "", "No source matched the evidence floor"));
+      noMatch.appendChild(el("p", "", "Try a sharper or wider crop, paste visible words, or index additional folders."));
+      panel.appendChild(noMatch);
     } else {
       var empty = el("div", "empty-state");
       empty.appendChild(el("h3", "", "Ready to trace your screenshots"));
@@ -560,6 +572,17 @@
     var totals = state.data.totals || {};
     var conn = state.data.connection || {};
     var byType = totals.by_type || {};
+
+    if (conn.is_host && !(state.data.folders || []).some(function (folder) { return !folder.is_demo; })) {
+      var welcome = el("section", "card stack");
+      welcome.appendChild(el("h2", "card-title", "Start with your own library"));
+      welcome.appendChild(el("p", "card-desc", "BackTrace can search only folders you've added. Try the fictional demo, or choose your study and work folders to find your own screenshots. Your files remain on your PC."));
+      var indexBtn = el("button", "btn btn-primary", "Add my folders");
+      indexBtn.type = "button";
+      indexBtn.addEventListener("click", function () { navigate("folders"); });
+      welcome.appendChild(indexBtn);
+      mount.appendChild(welcome);
+    }
 
     var kpis = el("div", "kpi-grid");
     var k1 = el("div", "card kpi-card");
@@ -769,8 +792,9 @@
     capCard.appendChild(el("p", "card-desc", "Optional tools degrade gracefully without interrupting document or screenshot indexing."));
     var capGrid = el("div", "cap-grid");
     var capItems = [
-      ["PDF (" + (caps.pdf_backend || "none") + ")", caps.pdf_available],
-      ["DOCX / PPTX (Hardened XML)", true],
+      ["PDF text (" + (caps.pdf_backend || "none") + ")", caps.pdf_available],
+      ["PDF page rendering", caps.pdf_render_available],
+      ["DOCX text / PPTX text & embedded pictures", true],
       ["Images (dHash/aHash/4\u00d74)", true],
       ["OpenCV Accelerators", caps.opencv_available],
       ["Video Frames (" + (caps.video_backend || "stub") + ")", caps.video_available],
@@ -945,7 +969,18 @@
     expBtn.href = "/api/export/offline-index";
     expBtn.setAttribute("download", "backtrace-offline-index.json");
     offRow.appendChild(expBtn);
-    offRow.appendChild(el("span", "muted", "Contains hashes, titles & snippets only — zero raw files."));
+    offRow.appendChild(el("span", "muted", "Excerpt export searches only titles and snippets, not complete document text. Both exports include visual fingerprints and private metadata, but no original file bodies."));
+    var fullBtn = el("button", "btn btn-sm", "Export full indexed text (JSON)");
+    fullBtn.type = "button";
+    fullBtn.addEventListener("click", function () {
+      if (window.confirm("Export extracted document text as readable JSON? It may contain private or sensitive content. Keep the file private.")) {
+        var link = document.createElement("a");
+        link.href = "/api/export/offline-index?include_text=1";
+        link.download = "backtrace-offline-full-text.json";
+        link.click();
+      }
+    });
+    offRow.appendChild(fullBtn);
     pairCard.appendChild(offRow);
     mount.appendChild(pairCard);
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 — 2026-12-29
+
+- Reject low-detail screenshots, label uncertain similarity and sampled video timestamps, and align desktop/mobile visual scoring.
+- Render PDF pages locally for vector graphics and add bounded region and embedded-image matching.
+- Search Unicode text; preserve visual fingerprints in offline exports and offer explicitly opt-in extracted text.
+- Show OCR capability limitations before search and keep the previous mobile index if storage/import fails.
+
 ## v1.0.0 — 2026-12-29
 
 ### Added

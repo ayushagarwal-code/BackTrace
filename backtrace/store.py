@@ -98,6 +98,7 @@ class BackTraceStore:
                 title TEXT NOT NULL,
                 is_demo INTEGER NOT NULL DEFAULT 0,
                 indexed_at TEXT NOT NULL,
+                index_version INTEGER NOT NULL DEFAULT 2,
                 UNIQUE(folder_id, rel_path)
             );
 
@@ -167,6 +168,8 @@ class BackTraceStore:
             );
             """
         )
+        if "index_version" not in {r[1] for r in self._conn.execute("PRAGMA table_info(files)")}:
+            self._conn.execute("ALTER TABLE files ADD COLUMN index_version INTEGER NOT NULL DEFAULT 1")
         self._conn.commit()
 
     def _seed_defaults(self) -> None:
@@ -405,7 +408,7 @@ class BackTraceStore:
                 self._conn.execute(
                     """
                     UPDATE files SET abs_path=?, file_name=?, file_type=?, ext=?,
-                        size_bytes=?, mtime_ns=?, sha256=?, title=?, is_demo=?, indexed_at=?
+                        size_bytes=?, mtime_ns=?, sha256=?, title=?, is_demo=?, indexed_at=?, index_version=2
                     WHERE id=?
                     """,
                     (
@@ -862,42 +865,43 @@ class BackTraceStore:
 
     # --- Compact Offline Index Export ---
 
-    def build_offline_index_payload(self) -> Dict[str, Any]:
-        """Export compact hashes, titles, locators, and snippets (never raw binaries or secret tokens)."""
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT fi.file_name, fi.title, fi.file_type, fi.ext, fi.size_bytes,
-                       e.entry_type, e.locator, e.heading, e.snippet,
-                       e.dhash, e.ahash, e.center_dhash, e.orb_count, e.timestamp_sec
-                FROM entries e
-                JOIN files fi ON fi.id = e.file_id
-                ORDER BY fi.file_name ASC, e.sort_order ASC
-                """
-            ).fetchall()
-        records = [
-            {
-                "file_name": r["file_name"],
-                "title": r["title"],
-                "file_type": r["file_type"],
-                "ext": r["ext"],
-                "size_bytes": int(r["size_bytes"]),
-                "entry_type": r["entry_type"],
-                "locator": r["locator"],
-                "heading": r["heading"],
-                "snippet": r["snippet"][:220],
-                "dhash": r["dhash"],
-                "ahash": r["ahash"],
-                "center_dhash": r["center_dhash"],
-                "orb_count": int(r["orb_count"]),
-                "timestamp_sec": r["timestamp_sec"],
+    def build_offline_index_payload(self, *, include_text: bool = False) -> Dict[str, Any]:
+        """Export safe display fields and complete visual features; full text is opt-in."""
+        entries = self.list_all_entries_for_search()
+        records = []
+        for e in sorted(entries, key=lambda item: (item["file_name"], item["sort_order"])):
+            meta = e.get("meta") or {}
+            record = {
+                "source_id": e["file_id"],
+                "file_name": e["file_name"],
+                "title": e["file_title"],
+                "file_type": e["file_type"],
+                "ext": e["ext"],
+                "size_bytes": int(e["size_bytes"]),
+                "entry_type": e["entry_type"],
+                "locator": e["locator"],
+                "heading": e["heading"],
+                "snippet": e["snippet"][:220],
+                "dhash": e["dhash"],
+                "ahash": e["ahash"],
+                "center_dhash": e["center_dhash"],
+                "center_ahash": e["center_ahash"],
+                "tile_sig": e["tile_sig"],
+                "color_hist": e["color_hist"],
+                "has_detail": meta.get("has_detail"),
+                "visual_regions": meta.get("visual_regions", []),
+                "orb_count": int(e["orb_count"]),
+                "timestamp_sec": e["timestamp_sec"],
+                "sample_interval_sec": meta.get("sample_interval_sec"),
             }
-            for r in rows
-        ]
+            if include_text:
+                record["text_content"] = e["text_content"]
+            records.append(record)
         return {
             "schema": "backtrace-offline-index-v1",
             "generated_at": _utc_now(),
             "entry_count": len(records),
+            "text_coverage": "indexed_text" if include_text else "excerpts",
             "contains_raw_files": False,
             "entries": records,
         }

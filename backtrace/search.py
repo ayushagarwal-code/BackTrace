@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
-from .media import compute_visual_similarity, extract_ocr_text, extract_visual_fingerprint
+from .media import compute_visual_similarity, extract_ocr_text, extract_visual_fingerprint, format_timestamp
 from .store import BackTraceStore
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 _STOPWORDS = frozenset(
     {
         "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
@@ -44,10 +44,24 @@ DEMO_QUERIES: List[Dict[str, str]] = [
 ]
 
 
+def normalize_text(text: str) -> str:
+    # NFKC normalizes composed accents and compatibility letters.
+    return unicodedata.normalize("NFKC", text or "").lower()
+
+
 def tokenize(text: str) -> List[str]:
-    """Lowercase alphanumeric tokenizer filtering short stopwords."""
-    tokens = [tok.lower() for tok in _TOKEN_RE.findall(text or "")]
-    return [tok for tok in tokens if len(tok) >= 2 and tok not in _STOPWORDS]
+    """Unicode letters, numbers and combining marks; retain single-script tokens."""
+    tokens: List[str] = []
+    word: List[str] = []
+    for ch in normalize_text(text):
+        if unicodedata.category(ch)[0] in ("L", "N", "M"):
+            word.append(ch)
+        elif word:
+            tokens.append("".join(word))
+            word = []
+    if word:
+        tokens.append("".join(word))
+    return [tok for tok in tokens if tok not in _STOPWORDS and (len(tok) >= 2 or not tok.isascii())]
 
 
 def _bm25_scores(query_tokens: List[str], docs: List[List[str]], k1: float = 1.4, b: float = 0.72) -> List[float]:
@@ -121,17 +135,17 @@ def build_snippet_parts(snippet: str, query_tokens: List[str]) -> List[Dict[str,
 def _classify_match(confidence_pct: float, visual_score: float, text_score: float) -> Tuple[str, str]:
     if confidence_pct >= 88:
         if visual_score >= 0.80 and text_score >= 0.30:
-            return "Exact Match", "exact"
+            return "Strong visual + text evidence", "exact"
         if visual_score >= 0.80:
-            return "Exact Visual", "exact"
-        return "Exact Text", "exact"
+            return "Strong visual evidence", "exact"
+        return "Strong text evidence", "exact"
     if confidence_pct >= 62:
         if visual_score >= text_score:
-            return "Visual Match", "visual"
-        return "Text Match", "text"
+            return "Possible visual match", "visual"
+        return "Possible text match", "text"
     if visual_score > text_score:
-        return "Partial Visual", "partial"
-    return "Text Match", "partial"
+        return "Weak visual evidence", "partial"
+    return "Weak text evidence", "partial"
 
 
 def format_source_label(entry: Dict[str, Any]) -> str:
@@ -161,10 +175,18 @@ def find_sources(
     query_fp: Optional[Dict[str, Any]] = None
     ocr_text = ""
     ocr_used = False
+    notices = []
     if image_bytes is not None:
         query_fp = extract_visual_fingerprint(image_bytes)
-        if use_ocr:
+        if not query_fp.get("has_detail", True):
+            notices.append("Not enough visual detail. Try a sharper screenshot or enter a text clue.")
+            query_fp = None
+        if use_ocr and query_fp is not None:
             ocr_text, ocr_used = extract_ocr_text(image_bytes)
+            if not ocr_used:
+                notices.append("OCR unavailable or unsuccessful. Install local Tesseract and restart BackTrace, or paste a text clue.")
+        elif not use_ocr:
+            notices.append("OCR is disabled; only visual similarity and entered text are available.")
 
     combined_text = " ".join(part for part in (query_text.strip(), ocr_text.strip()) if part).strip()
     query_tokens = tokenize(combined_text)
@@ -182,7 +204,7 @@ def find_sources(
         v_reason = ""
         has_visual = bool(entry.get("dhash"))
         if query_fp is not None and has_visual:
-            v_score, v_reason = compute_visual_similarity(query_fp, entry)
+            v_score, v_reason = compute_visual_similarity(query_fp, {**entry, "has_detail": entry.get("meta", {}).get("has_detail")})
 
         # Pick effective blend dynamically so pure text queries or pure screenshot queries both shine.
         if query_fp is not None and query_tokens:
@@ -201,13 +223,13 @@ def find_sources(
 
         # Boost exact phrase matches modestly for short crisp snippets.
         if query_text.strip() and len(query_text.strip()) >= 5:
-            q_low = query_text.strip().lower()
-            haystack = f"{entry.get('file_title', '')} {entry.get('heading', '')} {entry.get('text_content', '')}".lower()
+            q_low = normalize_text(query_text.strip())
+            haystack = normalize_text(f"{entry.get('file_title', '')} {entry.get('heading', '')} {entry.get('text_content', '')}")
             if q_low in haystack:
                 combined = min(1.0, combined + 0.14)
 
         conf_pct = round(max(0.0, min(99.0, combined * 100.0)), 1)
-        if conf_pct < min_conf and not (query_fp is not None and v_score >= 0.40):
+        if conf_pct < min_conf or (query_fp is not None and not query_tokens and v_score < 0.60):
             continue
         if combined <= 0.01:
             continue
@@ -222,6 +244,14 @@ def find_sources(
                 reasons.append("Matched terms: " + ", ".join(matched_terms[:6]))
         if not reasons:
             reasons.append("Content similarity")
+        meta = entry.get("meta") or {}
+        timestamp = entry.get("timestamp_sec")
+        sample_interval = meta.get("sample_interval_sec")
+        locator = entry["locator"]
+        if sample_interval and timestamp is not None:
+            locator = "Near " + format_timestamp(timestamp)
+            reasons.append(f"Sampled every {sample_interval}s; exact moment is not established")
+
 
         snippet = str(entry.get("snippet") or "")
         ranked.append(
@@ -236,8 +266,8 @@ def find_sources(
                 "ext": entry["ext"],
                 "size_bytes": int(entry["size_bytes"]),
                 "entry_type": entry["entry_type"],
-                "locator": entry["locator"],
-                "source_label": format_source_label(entry),
+                "locator": locator,
+                "source_label": format_source_label({**entry, "locator": locator}),
                 "heading": entry["heading"],
                 "snippet": snippet,
                 "snippet_parts": build_snippet_parts(snippet, query_tokens),
@@ -249,6 +279,7 @@ def find_sources(
                 "badge_label": badge,
                 "tier": tier,
                 "match_reason": " \u2022 ".join(reasons),
+                "sample_interval_sec": sample_interval,
                 "thumb_name": entry.get("thumb_name") or "",
                 "thumb_url": f"/api/thumbs/{entry['thumb_name']}" if entry.get("thumb_name") else "",
                 "download_url": f"/api/files/{entry['file_id']}/download",
@@ -258,7 +289,23 @@ def find_sources(
         )
 
     ranked.sort(key=lambda m: (m["confidence"], m["visual_score"], m["text_score"]), reverse=True)
-    top_matches = ranked[:max(1, max_results)]
+    grouped: List[Dict[str, Any]] = []
+    for match in ranked:
+        previous = next((other for other in grouped if
+            match.get("sample_interval_sec") and other["file_id"] == match["file_id"] and
+            abs(other["confidence"] - match["confidence"]) <= 2.0 and
+            other.get("timestamp_sec") is not None and match["timestamp_sec"] is not None and
+            match["timestamp_sec"] >= other.get("sample_range_start", other["timestamp_sec"]) - match["sample_interval_sec"] * 1.1 and
+            match["timestamp_sec"] <= other.get("sample_range_end", other["timestamp_sec"]) + match["sample_interval_sec"] * 1.1), None)
+        if previous:
+            start = min(previous.get("sample_range_start", previous["timestamp_sec"]), match["timestamp_sec"])
+            end = max(previous.get("sample_range_end", previous["timestamp_sec"]), match["timestamp_sec"])
+            previous["sample_range_start"], previous["sample_range_end"] = start, end
+            previous["locator"] = f"Sampled range {format_timestamp(start)}–{format_timestamp(end)}"
+            previous["source_label"] = format_source_label(previous)
+        else:
+            grouped.append(match)
+    top_matches = grouped[:max(1, max_results)]
 
     kind = "hybrid" if (image_bytes is not None and query_text.strip()) else ("image" if image_bytes is not None else "text")
     label = query_label.strip() or (
@@ -280,6 +327,7 @@ def find_sources(
         "query_label": label,
         "query_text": query_text.strip(),
         "ocr_used": ocr_used,
+        "notices": notices,
         "ocr_excerpt": ocr_text[:200] if ocr_used else "",
         "query_fingerprint": (
             {

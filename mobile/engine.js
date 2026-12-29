@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.0 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
+/* BackTrace Mobile v1.0.1 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
 
 (function () {
   var STOPWORDS = new Set([
@@ -11,7 +11,7 @@
   ]);
 
   var MAX_INDEX_BYTES = 12 * 1024 * 1024;
-  var ALLOWED_FILE_TYPES = new Set(["pdf", "pptx", "docx", "text", "image", "video"]);
+  var ALLOWED_FILE_TYPES = new Set(["pdf", "pptx", "docx", "text", "html", "image", "video"]);
 
   function sanitizeText(val, maxLen) {
     if (val === null || val === undefined) return "";
@@ -19,14 +19,18 @@
     return maxLen && s.length > maxLen ? s.slice(0, maxLen) : s;
   }
 
+  function normalizeText(text) {
+    return String(text || "").normalize("NFKC").toLowerCase();
+  }
+
   function tokenize(text) {
     if (!text) return [];
-    var matches = String(text).toLowerCase().match(/[a-z0-9]+/g);
+    var matches = normalizeText(text).match(/[\p{L}\p{N}\p{M}]+/gu);
     if (!matches) return [];
     var out = [];
     for (var i = 0; i < matches.length; i++) {
       var tok = matches[i];
-      if (tok.length >= 2 && !STOPWORDS.has(tok)) {
+      if ((tok.length >= 2 || /[^\x00-\x7f]/.test(tok)) && !STOPWORDS.has(tok)) {
         out.push(tok);
       }
     }
@@ -101,6 +105,8 @@
     var ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, dstW, dstH);
     ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dstW, dstH);
     return ctx.getImageData(0, 0, dstW, dstH).data;
   }
@@ -174,9 +180,29 @@
     return counts;
   }
 
+  function imageHasDetail(source, w, h) {
+    var pixels = sampleCanvasPixels(source, 0, 0, w, h, 32, 32);
+    for (var axis = 0; axis < 2; axis++) {
+      var count = 0;
+      var step = axis === 0 ? 4 : 128;
+      for (var y = axis === 0 ? 0 : 1; y < (axis === 0 ? 32 : 31); y++) {
+        for (var x = axis === 0 ? 1 : 0; x < (axis === 0 ? 31 : 32); x++) {
+          var i = (y * 32 + x) * 4;
+          var curvature = 0;
+          for (var c = 0; c < 3; c++) {
+            curvature = Math.max(curvature, Math.abs(pixels[i-step+c]+pixels[i+step+c]-2*pixels[i+c]));
+          }
+          if (curvature >= 9 && ++count >= 4) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function extractFingerprintFromImage(img) {
     var w = img.naturalWidth || img.width || 1;
     var h = img.naturalHeight || img.height || 1;
+    if (w * h > 40000000) throw new Error("Screenshot exceeds the 40 MP safety limit.");
     var dhash = computeDHashFromSource(img, 0, 0, w, h);
     var ahash = computeAHashFromSource(img, 0, 0, w, h);
 
@@ -215,6 +241,7 @@
     return {
       width: w,
       height: h,
+      has_detail: imageHasDetail(img, w, h),
       dhash: dhash,
       ahash: ahash,
       center_dhash: centerDhash,
@@ -248,7 +275,7 @@
   }
 
   function computeVisualSimilarity(queryFp, candidateFp) {
-    if (!queryFp || !candidateFp || !queryFp.dhash || !candidateFp.dhash) {
+    if (!queryFp || !candidateFp || queryFp.has_detail === false || !queryFp.dhash || !candidateFp.dhash) {
       return { score: 0, reason: "" };
     }
 
@@ -267,7 +294,7 @@
     }
 
     var dSim = Math.max(0, 1 - bestD / 64);
-    var aSim = candidateFp.ahash ? Math.max(0, 1 - aDist / 64) : dSim;
+    var aSim = Math.max(0, 1 - aDist / 64);
 
     var hasTiles = Array.isArray(queryFp.tile_sig) && queryFp.tile_sig.length > 0 &&
       Array.isArray(candidateFp.tile_sig) && candidateFp.tile_sig.length === queryFp.tile_sig.length;
@@ -277,17 +304,13 @@
     var tileSim = hasTiles ? cosineSimilarity(queryFp.tile_sig, candidateFp.tile_sig) : dSim;
     var histSim = hasHist ? histogramSimilarity(queryFp.color_hist, candidateFp.color_hist) : tileSim;
 
-    /* Gracefully re-weight when comparing against compact offline index exports lacking tile/hist arrays. */
-    var score;
-    if (hasTiles && hasHist) {
-      score = 0.45 * dSim + 0.20 * aSim + 0.20 * tileSim + 0.15 * histSim;
-    } else if (candidateFp.ahash) {
-      score = 0.65 * dSim + 0.35 * aSim;
-    } else {
-      score = dSim;
-    }
-
-    var finalScore = Math.max(0, Math.min(1, score));
+    // Match the desktop weighting. Missing legacy index features cannot be
+    // treated as extra evidence; users should re-export their old indices.
+    var score = 0.45 * dSim + 0.20 * aSim + 0.20 * tileSim + 0.15 * histSim;
+    if (bestD > 23 || aDist > 35) score = Math.min(score, 0.54);
+    else if (bestD > 16 || aDist > 26) score = Math.min(score, 0.72);
+    if (!hasTiles || !hasHist) score = Math.min(score, 0.72);
+    var finalScore = candidateFp.has_detail === false ? 0 : Math.max(0, Math.min(1, score));
     var reason;
     if (bestD <= 4 && (!hasHist || histSim >= 0.85)) {
       reason = "Near-identical perceptual hash (" + bestD + "/64 bits diff) and color layout";
@@ -301,6 +324,14 @@
       reason = "Low visual overlap (dHash " + bestD + "/64 bits diff)";
     }
 
+    var variants = Array.isArray(candidateFp.visual_regions) ? candidateFp.visual_regions : [];
+    variants.forEach(function (variant) {
+      var match = computeVisualSimilarity(queryFp, variant);
+      if (match.score * .98 > finalScore) {
+        finalScore = match.score * .98;
+        reason = "Page/image crop: " + match.reason;
+      }
+    });
     return { score: Math.round(finalScore * 10000) / 10000, reason: reason };
   }
 
@@ -345,8 +376,8 @@
       }
       var score = 0;
       var cmap = docMaps[idx];
-      for (var q = 0; q < queryTokens.length; q++) {
-        var qt = queryTokens[q];
+      for (var q = 0; q < uniqueQ.length; q++) {
+        var qt = uniqueQ[q];
         var tf = cmap[qt] || 0;
         if (!tf) continue;
         var denom = tf + k1 * (1 - b + b * (dl / avgdl));
@@ -394,16 +425,16 @@
 
   function classifyMatch(confPct, visualScore, textScore) {
     if (confPct >= 88) {
-      if (visualScore >= 0.80 && textScore >= 0.30) return { label: "Exact Match", tier: "exact" };
-      if (visualScore >= 0.80) return { label: "Exact Visual", tier: "exact" };
-      return { label: "Exact Text", tier: "exact" };
+      if (visualScore >= 0.80 && textScore >= 0.30) return { label: "Strong visual + text evidence", tier: "exact" };
+      if (visualScore >= 0.80) return { label: "Strong visual evidence", tier: "exact" };
+      return { label: "Strong text evidence", tier: "exact" };
     }
     if (confPct >= 62) {
-      if (visualScore >= textScore) return { label: "Visual Match", tier: "visual" };
-      return { label: "Text Match", tier: "text" };
+      if (visualScore >= textScore) return { label: "Possible visual match", tier: "visual" };
+      return { label: "Possible text match", tier: "text" };
     }
-    if (visualScore > textScore) return { label: "Partial Visual", tier: "partial" };
-    return { label: "Text Match", tier: "partial" };
+    if (visualScore > textScore) return { label: "Weak visual evidence", tier: "partial" };
+    return { label: "Weak text evidence", tier: "partial" };
   }
 
   function findSources(entries, opts) {
@@ -411,6 +442,14 @@
     var pool = Array.isArray(entries) ? entries : [];
     var queryText = sanitizeText(options.queryText || "", 2000);
     var queryFp = options.queryFp || null;
+    var originalQueryFp = queryFp;
+    var notices = [];
+    if (queryFp && queryFp.has_detail === false) {
+      notices.push("Not enough visual detail. Try a sharper screenshot or enter a text clue.");
+      queryFp = null;
+    } else if (queryFp) {
+      notices.push("Offline image search does not perform OCR. Enter visible text to improve results.");
+    }
     var fileType = sanitizeText(options.fileType || "", 20).toLowerCase();
     var visW = typeof options.visualWeight === "number" ? options.visualWeight : 0.65;
     var txtW = 1 - visW;
@@ -426,7 +465,7 @@
       return tokenize([e.file_title || e.title || "", e.file_name || "", e.heading || "", e.text_content || e.snippet || ""].join(" "));
     });
     var textScores = queryTokens.length ? bm25Scores(queryTokens, docsTokens) : filtered.map(function () { return 0; });
-    var qLower = queryText.toLowerCase();
+    var qLower = normalizeText(queryText);
 
     var ranked = [];
     for (var i = 0; i < filtered.length; i++) {
@@ -454,14 +493,14 @@
       }
 
       if (queryText.length >= 5) {
-        var haystack = [entry.file_title || entry.title || "", entry.heading || "", entry.text_content || entry.snippet || ""].join(" ").toLowerCase();
+        var haystack = normalizeText([entry.file_title || entry.title || "", entry.heading || "", entry.text_content || entry.snippet || ""].join(" "));
         if (haystack.indexOf(qLower) !== -1) {
           combined = Math.min(1, combined + 0.14);
         }
       }
 
       var confPct = Math.round(Math.max(0, Math.min(99, combined * 100)) * 10) / 10;
-      if (confPct < minConf && !(queryFp && vRes.score >= 0.40)) continue;
+      if (confPct < minConf || (queryFp && !queryTokens.length && vRes.score < 0.60)) continue;
       if (combined <= 0.01) continue;
 
       var confInt = Math.round(confPct);
@@ -480,13 +519,23 @@
       if (!reasons.length) reasons.push("Content similarity");
 
       var snippet = sanitizeText(entry.snippet || entry.heading || "", 260);
+      var timestamp = entry.timestamp_sec;
+      var interval = Number(entry.sample_interval_sec) || 0;
+      var locator = sanitizeText(entry.locator || "Match", 120);
+      if (interval && Number.isFinite(timestamp)) {
+        locator = "Near " + locator;
+        reasons.push("Sampled every " + interval + "s; exact moment is not established");
+      }
       ranked.push({
         entry_id: String(entry.id || entry.entry_id || i),
         file_name: sanitizeText(entry.file_name || "Unknown", 160),
         file_title: sanitizeText(entry.file_title || entry.title || entry.file_name || "", 180),
         file_type: sanitizeText(entry.file_type || "text", 24).toLowerCase(),
         ext: sanitizeText(entry.ext || "", 12),
-        locator: sanitizeText(entry.locator || "Match", 120),
+        locator: locator,
+        source_id: sanitizeText(entry.source_id || "", 80),
+        timestamp_sec: timestamp,
+        sample_interval_sec: interval,
         heading: sanitizeText(entry.heading || "", 180),
         snippet: snippet,
         snippet_parts: buildSnippetParts(snippet, queryTokens),
@@ -510,11 +559,48 @@
       return b.text_score - a.text_score;
     });
 
+    function timeLabel(s) {
+      var sec = Math.max(0, Math.round(s));
+      var hrs = Math.floor(sec / 3600);
+      var mins = Math.floor(sec % 3600 / 60);
+      return (hrs ? hrs + ":" : "") + String(mins).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+    }
+    var grouped = [];
+    ranked.forEach(function (match) {
+      var prev = grouped.find(function (other) {
+        return match.sample_interval_sec && match.source_id && other.source_id === match.source_id &&
+          Math.abs(other.confidence - match.confidence) <= 2 &&
+          Number.isFinite(other.timestamp_sec) && Number.isFinite(match.timestamp_sec) &&
+          match.timestamp_sec >= (other.sample_range_start ?? other.timestamp_sec) - match.sample_interval_sec * 1.1 &&
+          match.timestamp_sec <= (other.sample_range_end ?? other.timestamp_sec) + match.sample_interval_sec * 1.1;
+      });
+      if (prev) {
+        prev.sample_range_start = Math.min(prev.sample_range_start ?? prev.timestamp_sec, match.timestamp_sec);
+        prev.sample_range_end = Math.max(prev.sample_range_end ?? prev.timestamp_sec, match.timestamp_sec);
+        prev.locator = "Sampled range " + timeLabel(prev.sample_range_start) + "–" + timeLabel(prev.sample_range_end);
+      } else grouped.push(match);
+    });
+    ranked = grouped;
     return {
-      query_kind: queryFp && queryText ? "hybrid" : queryFp ? "image" : "text",
+      query_kind: originalQueryFp && queryText ? "hybrid" : originalQueryFp ? "image" : "text",
+      notices: notices,
       total_scanned: filtered.length,
       match_count: Math.min(ranked.length, maxResults),
       matches: ranked.slice(0, maxResults),
+    };
+  }
+
+  function sanitizeFingerprint(r) {
+    function vector(v, length) {
+      return Array.isArray(v) && v.length === length && v.every(function (n) { return Number.isFinite(n) && n >= 0 && n <= 1; }) ? v : [];
+    }
+    function hash(v) {
+      return /^[0-9a-fA-F]{16}$/.test(String(v || "")) ? String(v).toLowerCase() : "";
+    }
+    return {
+      dhash: hash(r.dhash), ahash: hash(r.ahash), center_dhash: hash(r.center_dhash), center_ahash: hash(r.center_ahash),
+      tile_sig: vector(r.tile_sig, 48), color_hist: vector(r.color_hist, 24),
+      has_detail: typeof r.has_detail === "boolean" ? r.has_detail : null
     };
   }
 
@@ -534,14 +620,17 @@
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
       throw new Error("Missing entries array. Expected a backtrace-offline-index-v1 JSON file.");
     }
+    if (parsed.entries.length > 15000) throw new Error("Index exceeds the 15,000 item safety limit; use a smaller library or live PC search.");
+    var includeText = parsed.text_coverage === "indexed_text";
     var cleanEntries = [];
     for (var i = 0; i < parsed.entries.length && i < 15000; i++) {
       var r = parsed.entries[i];
       if (!r || typeof r !== "object") continue;
       var ftype = sanitizeText(r.file_type || "text", 20).toLowerCase();
       if (!ALLOWED_FILE_TYPES.has(ftype)) ftype = "text";
-      cleanEntries.push({
+      cleanEntries.push(Object.assign({
         id: "imp-" + i,
+        source_id: sanitizeText(r.source_id || "", 80),
         file_name: sanitizeText(r.file_name || "Unknown", 160),
         file_title: sanitizeText(r.title || r.file_title || r.file_name || "", 180),
         file_type: ftype,
@@ -551,17 +640,13 @@
         locator: sanitizeText(r.locator || "Match", 120),
         heading: sanitizeText(r.heading || "", 180),
         snippet: sanitizeText(r.snippet || "", 260),
-        text_content: sanitizeText([r.title || "", r.heading || "", r.snippet || ""].join(" "), 800),
-        dhash: /^[0-9a-fA-F]{16}$/.test(String(r.dhash || "")) ? String(r.dhash).toLowerCase() : "",
-        ahash: /^[0-9a-fA-F]{16}$/.test(String(r.ahash || "")) ? String(r.ahash).toLowerCase() : "",
-        center_dhash: /^[0-9a-fA-F]{16}$/.test(String(r.center_dhash || "")) ? String(r.center_dhash).toLowerCase() : "",
-        center_ahash: /^[0-9a-fA-F]{16}$/.test(String(r.center_ahash || "")) ? String(r.center_ahash).toLowerCase() : "",
-        tile_sig: Array.isArray(r.tile_sig) ? r.tile_sig.slice(0, 64).map(Number) : [],
-        color_hist: Array.isArray(r.color_hist) ? r.color_hist.slice(0, 32).map(Number) : [],
+        text_content: includeText && typeof r.text_content === "string" ? sanitizeText(r.text_content) : sanitizeText(String(r.snippet || ""), 260),
+        visual_regions: Array.isArray(r.visual_regions) ? r.visual_regions.slice(0, 12).filter(function (v) { return v && typeof v === "object"; }).map(sanitizeFingerprint) : [],
         orb_count: Math.max(0, Number(r.orb_count) || 0),
-        timestamp_sec: r.timestamp_sec !== undefined ? r.timestamp_sec : null,
+        timestamp_sec: Number.isFinite(r.timestamp_sec) ? r.timestamp_sec : null,
+        sample_interval_sec: Number.isFinite(r.sample_interval_sec) && r.sample_interval_sec > 0 ? r.sample_interval_sec : null,
         thumb_data_url: "",
-      });
+      }, sanitizeFingerprint(r)));
     }
     if (!cleanEntries.length) {
       throw new Error("The offline index contains zero searchable items.");
@@ -569,7 +654,7 @@
     var fileSet = new Set();
     var visualCount = 0;
     for (var j = 0; j < cleanEntries.length; j++) {
-      fileSet.add(cleanEntries[j].file_name);
+      fileSet.add(cleanEntries[j].source_id || cleanEntries[j].file_name);
       if (cleanEntries[j].dhash) visualCount += 1;
     }
     return {
@@ -579,6 +664,7 @@
       file_count: fileSet.size,
       visual_count: visualCount,
       contains_raw_files: false,
+      text_coverage: includeText ? "indexed_text" : "excerpts",
       entries: cleanEntries,
     };
   }
@@ -587,7 +673,7 @@
     return JSON.stringify(
       {
         app: "BackTrace Mobile",
-        version: "1.0.0",
+        version: "1.0.1",
         exported_at: new Date().toISOString(),
         mode: (meta && meta.modeLabel) || "Offline Demo Library",
         searchable_items: (meta && meta.entryCount) || 0,
@@ -613,7 +699,7 @@
     var lines = [
       "# BackTrace Mobile Match Report",
       "",
-      "- **Version:** 1.0.0",
+      "- **Version:** 1.0.1",
       "- **Exported:** " + new Date().toISOString(),
       "- **Library Mode:** " + ((meta && meta.modeLabel) || "Offline Demo Library"),
       "- **Searchable Items:** " + ((meta && meta.entryCount) || 0),
