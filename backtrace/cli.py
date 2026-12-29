@@ -108,11 +108,14 @@ def _cmd_find_image(args: argparse.Namespace) -> int:
 def _cmd_export_index(args: argparse.Namespace) -> int:
     store = BackTraceStore(data_dir=args.data_dir)
     try:
-        content, _mime, default_name = export_offline_index(store)
+        content, _mime, default_name = export_offline_index(store, include_text=args.include_text)
         out_path = Path(args.output or default_name).expanduser()
         out_path.write_text(content, encoding="utf-8")
-        _safe_print(f"Exported offline compact index to {out_path}")
+        _safe_print(f"Exported offline index to {out_path}")
         return 0
+    except (SecurityError, OSError) as exc:
+        _safe_print(f"Error: {exc}")
+        return 2
     finally:
         store.close()
 
@@ -197,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser("export-index", help="Export compact offline JSON index (no raw files)")
     p_exp.add_argument("-o", "--output", default="")
+    p_exp.add_argument("--include-text", action="store_true", help="Include all extracted indexed text (private text is exposed in JSON)")
     p_exp.set_defaults(func=_cmd_export_index)
 
     p_demo = sub.add_parser("demo", help="Generate and index the fictional Demo Study Library")

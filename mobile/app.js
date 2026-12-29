@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.0 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
+/* BackTrace Mobile v1.0.1 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
 
 (function () {
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -13,7 +13,7 @@
     activeTab: "home",
     settings: store.loadSettings(),
     offlineIndex: store.loadOfflineIndex(),
-    history: persistedHistory && persistedHistory.length ? persistedHistory : demo.seed_history.slice(),
+    history: persistedHistory || [],
     liveBootstrap: null,
     liveCsrf: "",
     searchQuery: "",
@@ -263,7 +263,7 @@
         kind: "index",
         pill: "Index",
         title: "Offline Index JSON",
-        sub: state.offlineIndex.entry_count + " items imported · zero raw files",
+        sub: state.offlineIndex.entry_count + " items · " + (state.offlineIndex.text_coverage === "indexed_text" ? "indexed text" : "excerpts only") + " · exported " + String(state.offlineIndex.generated_at || "").slice(0, 10),
         entryCount: state.offlineIndex.entry_count,
         visualCount: state.offlineIndex.visual_count,
         fileCount: state.offlineIndex.file_count,
@@ -307,10 +307,16 @@
         return copy;
       });
     }
-    if (state.history.length && Array.isArray(state.history[0].matches) && state.history[0].matches.length) {
-      return state.history[0].matches;
-    }
-    return demo.featured_matches || [];
+    if (isLiveConnected()) return [];
+    var modeKey = offlineModeKey();
+    var recent = state.history.find(function (item) { return item.mode_key === modeKey; });
+    if (recent && Array.isArray(recent.matches)) return recent.matches;
+    if (state.offlineIndex) return [];
+    return engine.findSources(demo.entries, { queryFp: demo.probe_screenshot }).matches;
+  }
+
+  function offlineModeKey() {
+    return state.offlineIndex ? "index:" + String(state.offlineIndex.generated_at || "legacy") : "demo";
   }
 
   function syncHeaderAndBadges() {
@@ -381,7 +387,7 @@
       className: "match-meter tier-" + tier,
       max: "100",
       value: String(Math.max(0, Math.min(100, confInt))),
-      "aria-label": confInt + "% match confidence",
+      "aria-label": confInt + "% similarity score",
     });
 
     var card = el("button", { type: "button", className: "match-card" },
@@ -510,7 +516,7 @@
       el("div", { className: "section-head" },
         el("div", null,
           el("h2", { className: "section-title", text: "Ranked Match Cards" }),
-          el("p", { className: "card-sub", text: state.history.length ? "Latest: " + state.history[0].query_label : "Cropped Handshake Screenshot.jpg" })
+          el("p", { className: "card-sub", text: getActiveModeInfo().title + " · results for current library" })
         ),
         el("span", { className: "badge badge-exact", text: featured.length + " ranked" })
       )
@@ -785,7 +791,7 @@
 
   /* --- TAB 3: SCAN (Share -> BackTrace!) --- */
 
-  function recordScanHistory(kind, label, text, matches) {
+  function recordScanHistory(kind, label, text, matches, modeKey) {
     var top = matches && matches.length ? matches[0] : {};
     var item = {
       id: "scan-" + Date.now() + "-" + Math.random().toString(16).slice(2, 6),
@@ -798,7 +804,8 @@
       result_count: (matches || []).length,
       matches: (matches || []).slice(0, 8),
       created_at: new Date().toISOString(),
-      is_demo: false,
+      mode_key: modeKey || offlineModeKey(),
+      is_demo: (modeKey || offlineModeKey()) === "demo",
     };
     state.history.unshift(item);
     if (state.history.length > 60) state.history = state.history.slice(0, 60);
@@ -806,8 +813,8 @@
     syncHeaderAndBadges();
   }
 
-  function runOfflineMatch(label, queryText, queryFp) {
-    var res = engine.findSources(getOfflineEntries(), {
+  function runOfflineMatch(label, queryText, queryFp, explicitDemo) {
+    var res = engine.findSources(explicitDemo ? demo.entries : getOfflineEntries(), {
       queryText: queryText,
       queryFp: queryFp,
       visualWeight: state.settings.visualWeight,
@@ -815,7 +822,7 @@
       minConfidence: state.settings.minConfidence,
     });
     state.scanResult = res;
-    recordScanHistory(res.query_kind, label, queryText, res.matches);
+    recordScanHistory(res.query_kind, label, queryText, res.matches, explicitDemo ? "demo" : offlineModeKey());
     state.scanBusy = false;
     if (state.activeTab === "scan") renderScan();
   }
@@ -867,9 +874,10 @@
           state.scanResult = {
             query_kind: data.query_kind || (queryFp ? "image" : "text"),
             total_scanned: data.total_scanned || 0,
+            notices: data.notices || [],
             matches: mapped,
           };
-          recordScanHistory(state.scanResult.query_kind, label, queryText, mapped);
+          recordScanHistory(state.scanResult.query_kind, label, queryText, mapped, "live:" + state.settings.pcUrl);
           state.scanBusy = false;
           if (state.activeTab === "scan") renderScan();
         })
@@ -951,9 +959,9 @@
         color_hist: p.color_hist,
         orb_count: p.orb_count,
       };
-      state.scanShareBanner = "Loaded fictional cropped JPEG screenshot probe";
+      state.scanShareBanner = "Fictional demo library: cropped JPEG screenshot probe";
       state.scanShareTone = "";
-      runOfflineMatch(p.label, "", state.scanFingerprint);
+      runOfflineMatch(p.label, "", state.scanFingerprint, true);
       return;
     }
     var qObj = (demo.demo_queries || []).find(function (x) { return x.id === probeId; });
@@ -962,9 +970,9 @@
     state.scanDataUrl = "";
     state.scanFingerprint = null;
     state.scanText = qObj.query || qObj.label;
-    state.scanShareBanner = "Loaded demo text probe: " + qObj.label;
+    state.scanShareBanner = "Fictional demo library: " + qObj.label;
     state.scanShareTone = "";
-    runOfflineMatch(qObj.label, state.scanText, null);
+    runOfflineMatch(qObj.label, state.scanText, null, true);
   }
 
   function renderScan() {
@@ -1116,13 +1124,17 @@
           el("span", { className: "badge badge-exact", text: (state.scanResult.query_kind || "image").toUpperCase() })
         )
       );
+      resCard.appendChild(el("p", { className: "body-muted", text: "Similarity scores rank evidence; they are not probabilities or proof of an exact source." }));
+      (state.scanResult.notices || []).forEach(function (notice) {
+        resCard.appendChild(el("p", { className: "body-muted", text: notice }));
+      });
       if (state.scanResult.matches && state.scanResult.matches.length) {
         state.scanResult.matches.forEach(function (m) {
           resCard.appendChild(buildMatchCard(m));
         });
       } else {
         resCard.appendChild(el("div", { className: "empty-state" },
-          el("p", { className: "empty-title", text: "No source met the confidence floor" }),
+          el("p", { className: "empty-title", text: "No source met the evidence floor" }),
           el("p", { className: "body-muted", text: "Try pasting a few words visible in the screenshot or pairing with your PC library." })
         ));
       }
@@ -1213,7 +1225,7 @@
           el("div", { className: "hist-main" },
             el("div", { className: "match-locator-row" },
               el("span", { className: "type-tag", text: String(h.query_kind || "scan").toUpperCase() }),
-              h.is_demo ? el("span", { className: "field-hint", text: "Demo" }) : null
+              el("span", { className: "field-hint", text: h.is_demo ? "Demo" : (String(h.mode_key || "").indexOf("index:") === 0 ? "Imported index" : String(h.mode_key || "").indexOf("live:") === 0 ? "Live PC" : "Previous mode unknown") })
             ),
             el("p", { className: "hist-query", text: h.query_label || "Scan" }),
             el("p", { className: "hist-target", text: target })
@@ -1483,7 +1495,7 @@
         ),
         el("span", { className: state.offlineIndex ? "badge badge-partial" : "badge", text: state.offlineIndex ? "Loaded" : "Demo" })
       ),
-      el("p", { className: "body-muted", text: "Contains only hashes, titles, locators, and short text snippets exported from BackTrace desktop \u2014 zero raw private files." }),
+      el("p", { className: "body-muted", text: "The compact export searches only excerpts. The optional full-text export contains readable extracted private text, not original files. Keep either export private." }),
       el("div", { className: "btn-row" }, importBtn, restoreDemoBtn)
     );
 
@@ -1772,8 +1784,10 @@
         reader.onload = function () {
           try {
             var parsed = engine.parseOfflineIndexJson(String(reader.result || ""));
+            if (!store.saveOfflineIndex(parsed)) {
+              throw new Error("Not enough persistent phone storage for this index. Your previous index was kept. Export a smaller library or pair to your PC.");
+            }
             state.offlineIndex = parsed;
-            store.saveOfflineIndex(parsed);
             syncHeaderAndBadges();
             showToast("Imported " + parsed.entry_count + " searchable items!", "ok");
             if (state.activeTab === "settings") renderSettings();
@@ -1817,7 +1831,7 @@
         state.offlineIndex = null;
         state.liveBootstrap = null;
         state.liveCsrf = "";
-        state.history = demo.seed_history.slice();
+        state.history = [];
         state.scanResult = null;
         state.scanFingerprint = null;
         state.scanDataUrl = "";

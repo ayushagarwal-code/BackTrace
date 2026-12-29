@@ -975,7 +975,10 @@ def create_app(
         auth_err = _require_api_auth()
         if auth_err is not None:
             return auth_err
-        content, mimetype, filename = export_offline_index(active_store)
+        try:
+            content, mimetype, filename = export_offline_index(active_store, include_text=request.args.get("include_text") == "1")
+        except SecurityError as exc:
+            return jsonify({"error": str(exc)}), 413
         resp = Response(content, mimetype=mimetype)
         resp.headers["Content-Disposition"] = format_attachment_header(filename)
         resp.headers["Content-Security-Policy"] = _DOWNLOAD_CSP

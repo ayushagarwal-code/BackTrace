@@ -14,6 +14,7 @@ from typing import Any, Dict, List
 from . import APP_NAME, __version__
 from .security import sanitize_csv_cell
 from .store import BackTraceStore
+from .security import SecurityError
 
 
 def _utc_now() -> str:
@@ -188,7 +189,11 @@ def render_report(store: BackTraceStore, fmt: str) -> tuple[str, str, str]:
     return render_json_report(payload), "application/json; charset=utf-8", "backtrace-report.json"
 
 
-def export_offline_index(store: BackTraceStore) -> tuple[str, str, str]:
+def export_offline_index(store: BackTraceStore, *, include_text: bool = False) -> tuple[str, str, str]:
     """Return compact JSON index payload (hashes, titles, snippets — zero raw files)."""
-    data = store.build_offline_index_payload()
-    return json.dumps(data, indent=2, ensure_ascii=False), "application/json; charset=utf-8", "backtrace-offline-index.json"
+    data = store.build_offline_index_payload(include_text=include_text)
+    content = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    if len(content.encode("utf-8")) > 12 * 1024 * 1024 or data["entry_count"] > 15000:
+        raise SecurityError("Offline index exceeds mobile import limits. Use a smaller library, excerpt export, or live paired search.")
+    name = "backtrace-offline-full-text.json" if include_text else "backtrace-offline-index.json"
+    return content, "application/json; charset=utf-8", name

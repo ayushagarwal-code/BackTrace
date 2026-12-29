@@ -19,6 +19,9 @@ from .media import (
     detect_capabilities,
     extract_visual_fingerprint,
     sample_video_frames,
+    pypdfium2,
+    render_pdf_page,
+    visual_regions,
     save_thumbnail,
 )
 from .security import (
@@ -118,12 +121,26 @@ def _extract_filename_timestamp(name: str) -> Optional[Tuple[float, str]]:
 
 # --- PDF Parser ---
 
+_PDF_RENDER_LOCK = threading.RLock()
+
 
 def parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> List[Dict[str, Any]]:
-    """Extract per-page text and embedded diagram fingerprints from a PDF."""
+    """PDFium is not thread-safe, so serialize native PDF parsing/rendering."""
+    with _PDF_RENDER_LOCK:
+        return _parse_pdf_file(path, thumb_dir, thumb_prefix)
+
+
+def _parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> List[Dict[str, Any]]:
+    """Extract text, page renders and alternate embedded diagram fingerprints."""
     if _pypdf_mod is None:
         return []
     entries: List[Dict[str, Any]] = []
+    renderer = None
+    if pypdfium2 is not None:
+        try:
+            renderer = pypdfium2.PdfDocument(path)
+        except Exception:
+            renderer = None
     try:
         with path.open("rb") as handle:
             reader = _pypdf_mod.PdfReader(handle)
@@ -148,17 +165,30 @@ def parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> 
 
                 fp: Dict[str, Any] = {}
                 thumb_name = ""
-                img_bytes = _extract_first_pdf_image_bytes(page)
-                if img_bytes:
+                variants = []
+                rendered = render_pdf_page(renderer, idx-1) if renderer is not None else None
+                if rendered is not None:
+                    fp = extract_visual_fingerprint(rendered)
+                    variants = visual_regions(rendered)
+                    if thumb_dir is not None:
+                        t_file = f"{thumb_prefix}_p{idx}.jpg"
+                        if save_thumbnail(rendered, thumb_dir / t_file):
+                            thumb_name = t_file
+                embedded = _extract_pdf_image_bytes(page)
+                for img_bytes in embedded:
                     try:
                         img = _open_image_safe(img_bytes)
-                        fp = extract_visual_fingerprint(img)
-                        if thumb_dir is not None:
-                            t_file = f"{thumb_prefix}_p{idx}.jpg"
-                            if save_thumbnail(img, thumb_dir / t_file):
-                                thumb_name = t_file
+                        embedded_fp = extract_visual_fingerprint(img)
+                        if not fp:
+                            fp = embedded_fp
+                            if thumb_dir is not None:
+                                t_file = f"{thumb_prefix}_p{idx}.jpg"
+                                if save_thumbnail(img, thumb_dir / t_file):
+                                    thumb_name = t_file
+                        else:
+                            variants.append(embedded_fp)
                     except SecurityError:
-                        fp = {}
+                        continue
 
                 if cleaned or fp:
                     entries.append(
@@ -168,7 +198,7 @@ def parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> 
                             "sort_order": idx,
                             "heading": first_line or f"Page {idx}",
                             "text_content": cleaned,
-                            "snippet": _make_snippet(cleaned or first_line or f"Embedded visual on Page {idx}"),
+                            "snippet": _make_snippet(cleaned or first_line or f"Visual on Page {idx}"),
                             "dhash": fp.get("dhash", ""),
                             "ahash": fp.get("ahash", ""),
                             "center_dhash": fp.get("center_dhash", ""),
@@ -178,18 +208,20 @@ def parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> 
                             "orb_count": fp.get("orb_count", 0),
                             "timestamp_sec": None,
                             "thumb_name": thumb_name,
-                            "meta": {"page": idx, "pdf_backend": _PDF_BACKEND, "has_embedded_image": bool(fp)},
+                            "meta": {"page": idx, "pdf_backend": _PDF_BACKEND, "has_embedded_image": bool(embedded), "page_rendered": rendered is not None, "visual_regions": variants, "has_detail": fp.get("has_detail")},
                         }
                     )
     except Exception:
         return entries
+    finally:
+        if renderer is not None:
+            renderer.close()
     return entries
 
 
-def _extract_first_pdf_image_bytes(page: Any) -> Optional[bytes]:
-    """Safely inspect a PDF page for its largest usable embedded raster image."""
-    best: Optional[bytes] = None
-    best_len = 0
+def _extract_pdf_image_bytes(page: Any) -> List[bytes]:
+    """Safely inspect a bounded number of embedded raster images."""
+    images_found: List[bytes] = []
     try:
         images = getattr(page, "images", None)
         if images is not None:
@@ -198,23 +230,21 @@ def _extract_first_pdf_image_bytes(page: Any) -> Optional[bytes]:
                     break
                 data = getattr(img_obj, "data", None)
                 if isinstance(data, (bytes, bytearray)) and 512 <= len(data) <= _MAX_PDF_IMAGE_BYTES:
-                    if len(data) > best_len:
-                        best = bytes(data)
-                        best_len = len(data)
+                    images_found.append(bytes(data))
     except Exception:
         pass
-    if best is not None:
-        return best
+    if images_found:
+        return images_found
 
     # Direct XObject fallback for raw FlateDecode RGB PDF images generated cleanly in-memory.
     try:
         resources = page.get("/Resources")
         if resources is None:
-            return None
+            return images_found
         res_obj = resources.get_object()
         xobjects = res_obj.get("/XObject")
         if xobjects is None:
-            return None
+            return images_found
         xobj_dict = xobjects.get_object()
         from PIL import Image
 
@@ -245,10 +275,10 @@ def _extract_first_pdf_image_bytes(page: Any) -> Optional[bytes]:
 
             buf = io.BytesIO()
             img.save(buf, format="PNG")
-            return buf.getvalue()
+            images_found.append(buf.getvalue())
     except Exception:
-        return None
-    return None
+        return images_found
+    return images_found
 
 
 # --- Hardened DOCX & PPTX XML Parsers ---
@@ -386,27 +416,35 @@ def parse_pptx_file(path: Path, thumb_dir: Optional[Path] = None, thumb_prefix: 
             rels_member = member.replace("ppt/slides/", "ppt/slides/_rels/") + ".rels"
             fp: Dict[str, Any] = {}
             thumb_name = ""
+            variants = []
             if rels_member in zf.namelist():
                 try:
                     rels_xml = read_safe_zip_member(zf, rels_member, max_bytes=1024 * 1024)
                     validate_xml_bytes(rels_xml)
                     rels_root = ET.fromstring(rels_xml)
-                    for rel in rels_root:
+                    for rel in list(rels_root)[:64]:
                         target = str(rel.attrib.get("Target") or "")
+                        if str(rel.attrib.get("TargetMode", "")).lower() == "external":
+                            continue
                         if "/media/" in target or target.startswith("../media/"):
                             norm = target.replace("../", "ppt/").lstrip("/")
                             if norm in zf.namelist() and Path(norm).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
                                 img_raw = read_safe_zip_member(zf, norm, max_bytes=_MAX_PDF_IMAGE_BYTES)
                                 img = _open_image_safe(img_raw)
-                                fp = extract_visual_fingerprint(img)
-                                if thumb_dir is not None:
-                                    t_file = f"{thumb_prefix}_s{slide_num}.jpg"
-                                    if save_thumbnail(img, thumb_dir / t_file):
-                                        thumb_name = t_file
-                                media_by_slide[slide_num] = norm
-                                break
+                                embedded_fp = extract_visual_fingerprint(img)
+                                if not fp:
+                                    fp = embedded_fp
+                                    if thumb_dir is not None:
+                                        t_file = f"{thumb_prefix}_s{slide_num}.jpg"
+                                        if save_thumbnail(img, thumb_dir / t_file):
+                                            thumb_name = t_file
+                                    media_by_slide[slide_num] = norm
+                                else:
+                                    variants.append(embedded_fp)
+                                if len(variants) >= 4:
+                                    break
                 except Exception:
-                    fp = {}
+                    pass
 
             if body_text or fp:
                 entries.append(
@@ -426,7 +464,7 @@ def parse_pptx_file(path: Path, thumb_dir: Optional[Path] = None, thumb_prefix: 
                         "orb_count": fp.get("orb_count", 0),
                         "timestamp_sec": None,
                         "thumb_name": thumb_name,
-                        "meta": {"slide": slide_num, "media": media_by_slide.get(slide_num, "")},
+                        "meta": {"slide": slide_num, "media": media_by_slide.get(slide_num, ""), "visual_regions": variants, "has_detail": fp.get("has_detail")},
                     }
                 )
     return entries
@@ -630,6 +668,8 @@ def parse_image_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -
                 "width": fp["width"],
                 "height": fp["height"],
                 "orb_digest": fp["orb_digest"],
+                "has_detail": fp["has_detail"],
+                "visual_regions": visual_regions(img),
             },
         }
     ]
@@ -687,7 +727,7 @@ def parse_video_file(
                 "orb_count": fp["orb_count"],
                 "timestamp_sec": fr["timestamp_sec"],
                 "thumb_name": fr["thumb_name"],
-                "meta": {"video_backend": backend, "duration_sec": fr["duration_sec"]},
+                "meta": {"video_backend": backend, "duration_sec": fr["duration_sec"], "sample_interval_sec": interval_seconds, "has_detail": fp["has_detail"]},
             }
         )
     return entries, backend
@@ -807,6 +847,7 @@ class LibraryIndexer:
                     if (
                         not force
                         and existing is not None
+                        and int(existing.get("index_version", 1)) >= 2
                         and int(existing["size_bytes"]) == size_bytes
                         and int(existing["mtime_ns"]) == mtime_ns
                     ):
@@ -892,12 +933,12 @@ class LibraryIndexer:
     ) -> Tuple[List[Dict[str, Any]], str]:
         if file_type == "pdf":
             entries = parse_pdf_file(file_real, self.store.thumb_dir, thumb_prefix)
-            warn = "PDF backend unavailable" if _pypdf_mod is None else ""
+            warn = "PDF backend unavailable" if _pypdf_mod is None else ("PDF renderer unavailable; text/embedded images only" if pypdfium2 is None else "")
             return entries, warn
         if file_type == "docx":
             return parse_docx_file(file_real), ""
         if file_type == "pptx":
-            return parse_pptx_file(file_real, self.store.thumb_dir, thumb_prefix), ""
+            return parse_pptx_file(file_real, self.store.thumb_dir, thumb_prefix), "Slides use text and embedded images; vector slide rendering is not supported"
         if file_type == "text":
             return parse_text_or_markdown(file_real), ""
         if file_type == "html":

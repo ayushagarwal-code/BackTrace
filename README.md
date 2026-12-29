@@ -1,8 +1,8 @@
 # BackTrace
 
-**Find exactly where any screenshot came from — right on your PC, with zero cloud uploads.**
+**Find likely sources of screenshots and remembered phrases, right on your PC, with zero cloud uploads.**
 
-Drop a screenshot, photo, or short line of text and BackTrace locates the matching **PDF page**, **PPTX slide**, **DOCX section**, **Markdown/HTML note**, **image**, or **video timestamp** from your own indexed folders.
+Drop a screenshot, photo, or short line of text and BackTrace ranks potential matching **PDF page**, **PPTX slide**, **DOCX section**, **Markdown/HTML note**, **image**, or **sampled video time** from your own indexed folders.
 
 ![BackTrace Dashboard](docs/screenshot.png)
 
@@ -16,7 +16,7 @@ Drop a screenshot, photo, or short line of text and BackTrace locates the matchi
 
 1. **Add your folders** — Open **Watch Folders** and add any study or work directory on your PC. BackTrace scans incrementally so unchanged files are skipped on re-index.
 2. **Drop a screenshot or paste text** — Use the **Dashboard** or **Find Source** tab to upload a PNG/JPG/WEBP screenshot (even cropped or compressed) or type a remembered phrase.
-3. **Jump straight to the source** — Review ranked matches with confidence badges (`Exact Match`, `Visual Match`, `Text Match`), exact locators (`Computer_Networks_Handbook.pdf -> Page 14`), highlighted snippets, and authorized file downloads.
+3. **Jump straight to the source** — Review ranked matches with evidence labels (strong, possible, weak), candidate locators (`Computer_Networks_Handbook.pdf -> Page 14`), highlighted snippets, and authorized file downloads.
 
 ## Run from Python Source
 
@@ -31,7 +31,7 @@ Optional extras for faster visual analysis, video frame sampling, and screenshot
 pip install -e ".[vision,ocr]"
 ```
 
-For video frame extraction, install either `opencv-python-headless` (included in `[vision]`) or `ffmpeg` on your `PATH`. For text extraction inside screenshots, install the local `tesseract` binary. When optional tools are not present, BackTrace keeps indexing PDFs, DOCX, PPTX, Markdown, HTML, and images cleanly with clear status chips.
+PDF pages are rendered locally (including vector graphics). PPTX uses text and embedded raster pictures; for vector-only slides, export the deck to PDF and index that PDF. For video frame extraction, install either `opencv-python-headless` (included in `[vision]`) or `ffmpeg` on your `PATH`. For text extraction inside screenshots, install the local `tesseract` binary, add it to PATH, and restart BackTrace. The packaged Windows app includes the Python OCR adapter, not Tesseract itself. The app warns when OCR is unavailable; paste visible words as an alternative. When optional tools are not present, BackTrace keeps indexing PDFs, DOCX, PPTX, Markdown, HTML, and images cleanly with clear status chips.
 
 ## Phone & Second-PC Pairing (Tailscale / Home LAN)
 
@@ -47,9 +47,9 @@ You can also export an **Offline Compact Index JSON** from **My Devices** contai
 
 ## Mobile App (Android APK & Offline Web App)
 
-BackTrace Mobile (`v1.0.0`) brings the same five-tab reverse source finder (**Home · Search · Scan · Activity · Settings**) to Android and mobile browsers:
+BackTrace Mobile (`v1.0.1`) brings the same five-tab reverse source finder (**Home · Search · Scan · Activity · Settings**) to Android and mobile browsers:
 
-- **Offline-first PWA:** Open the GitHub Pages web app directly (works offline after first load with the built-in 33-item Demo Study Library) or import an **Offline Compact Index JSON** exported from BackTrace desktop.
+- **Offline-first PWA:** Open the GitHub Pages web app directly (works offline after first load with the built-in 33-item Demo Study Library) or import an **Offline Compact Index JSON** exported from BackTrace desktop. Compact text search covers excerpts only; opt in to the full indexed-text export for broader offline search. Keep exports private. Re-index folders and export again after upgrading to obtain the new page and region fingerprints. Older compact indexes lack some visual features.
 - **Android APK (`Share → BackTrace`):** Download `BackTrace-android.apk` and `BackTrace-android.apk.sha256` from the [Releases page](https://github.com/ayushagarwal-code/BackTrace/releases) and verify the SHA-256 checksum before installing. Share any screenshot or snippet straight from Android's share sheet to compute on-device **64-bit `dHash`/`aHash` + 4×4 RGB tile signatures** and trace the source immediately.
 - **Optional Tailscale / LAN Pairing:** Enter your PC URL (`http://<tailscale-or-lan-ip>:5076`) and temporary 6-digit pairing PIN in **Settings** (the PIN is never saved on your phone) to search live and download original files.
 
@@ -61,6 +61,8 @@ python -m backtrace index "C:\Path\To\Notes" --label "Semester Notes"
 python -m backtrace find-text "TCP three-way handshake diagram"
 python -m backtrace find-image "C:\Path\To\screenshot.jpg"
 python -m backtrace export-index -o offline-index.json
+# Optional: contains readable extracted text, so keep private
+python -m backtrace export-index --include-text -o offline-full-text.json
 ```
 
 ## Privacy & Safety
