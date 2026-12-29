@@ -1470,3 +1470,13 @@ mark.hl {
   background: var(--bad-soft);
   color: var(--bad-text);
 }
+
+
+/* Respect the device's accessibility motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -573,6 +573,17 @@
     var conn = state.data.connection || {};
     var byType = totals.by_type || {};
 
+    if (conn.is_host && !(state.data.folders || []).some(function (folder) { return !folder.is_demo; })) {
+      var welcome = el("section", "card stack");
+      welcome.appendChild(el("h2", "card-title", "Start with your own library"));
+      welcome.appendChild(el("p", "card-desc", "BackTrace can search only folders you've added. Try the fictional demo, or choose your study and work folders to find your own screenshots. Your files remain on your PC."));
+      var indexBtn = el("button", "btn btn-primary", "Add my folders");
+      indexBtn.type = "button";
+      indexBtn.addEventListener("click", function () { navigate("folders"); });
+      welcome.appendChild(indexBtn);
+      mount.appendChild(welcome);
+    }
+
     var kpis = el("div", "kpi-grid");
     var k1 = el("div", "card kpi-card");
     var k1h = el("div", "kpi-head");

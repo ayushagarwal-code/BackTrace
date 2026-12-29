@@ -553,6 +553,15 @@
     );
 
     root.appendChild(connCard);
+    if (info.kind === "demo") {
+      var setupBtn = el("button", { type: "button", className: "btn btn-primary btn-flex", text: "Use my own files" });
+      setupBtn.addEventListener("click", function () { switchTab("settings"); });
+      root.appendChild(el("div", { className: "card stack-sm" },
+        el("h2", { className: "card-title", text: "Start with your own library" }),
+        el("p", { className: "body-muted", text: "You're exploring fictional study files. To find your own screenshots, pair with BackTrace on your PC or import an offline index from its My Devices tab." }),
+        setupBtn
+      ));
+    }
     root.appendChild(kpiGrid);
     root.appendChild(miniStrip);
     root.appendChild(matchesCard);
@@ -752,7 +761,7 @@
       el("div", { className: "card-head" },
         el("div", null,
           el("h2", { className: "card-title", text: "Instant Source Search" }),
-          el("p", { className: "card-sub", text: info.kind === "live" ? "Searching live PC index" : "100% offline BM25 text search (" + info.entryCount + " items)" })
+          el("p", { className: "card-sub", text: info.kind === "live" ? "Searching your live PC index" : info.kind === "demo" ? "Searching fictional demo library" : "Offline " + (state.offlineIndex.text_coverage === "indexed_text" ? "indexed text" : "excerpt") + " search (" + info.entryCount + " items)" })
         ),
         el("span", { className: "badge badge-accent", text: info.pill })
       ),
@@ -1019,7 +1028,7 @@
       el("div", { className: "card-head" },
         el("div", null,
           el("h2", { className: "card-title", text: "Share \u2192 BackTrace Scanner" }),
-          el("p", { className: "card-sub", text: info.kind === "live" ? "Matching against live PC library" : "Matching offline against " + info.entryCount + " items" })
+          el("p", { className: "card-sub", text: info.kind === "live" ? "Matching your live PC library" : info.kind === "demo" ? "Searching fictional demo files, not your own library" : "Matching your imported index · " + info.entryCount + " items" })
         ),
         el("span", { className: "badge badge-accent", text: info.pill })
       ),
