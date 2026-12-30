@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.3 — 2026-12-30
+
+- Reject redirected watch roots, duplicate archive entries, invalid JSON and oversized PDFs.
+- Verify indexed bytes before downloads, deny orphaned thumbnail access, and bound concurrent searches.
+- Keep settings writes atomic and reject non-finite values. Upgrade pypdf to the patched 7.2 series.
+- Add offline-friendly version/update information and explicit, user-controlled PWA refresh; isolate service-worker caches to BackTrace.
+
 ## v1.0.2 — 2026-12-30
 
 - Roll back a failed index replacement atomically; serialize scans and preserve existing records after capped or unreadable directory scans.

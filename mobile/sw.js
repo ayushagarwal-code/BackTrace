@@ -1,8 +1,8 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.2 — offline cache-first service worker. */
+/* BackTrace Mobile v1.0.3 — offline cache-first service worker. */
 
-const CACHE_NAME = "backtrace-mobile-v1.0.2-r1";
+const CACHE_NAME = "backtrace-mobile-v1.0.3-r1";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -25,8 +25,13 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_ASSETS))
-      .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    event.waitUntil(self.skipWaiting());
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -59,26 +64,21 @@ self.addEventListener("fetch", (event) => {
   if (reqUrl.origin !== self.location.origin) return;
   if (reqUrl.pathname.includes("/api/") || reqUrl.pathname.endsWith("/pair")) return;
 
-  event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
+  const scope = new URL(self.registration.scope);
+  if (!reqUrl.pathname.startsWith(scope.pathname)) return;
+  const requestedPath = reqUrl.origin + reqUrl.pathname;
+  const cacheable = PRECACHE_ASSETS.some((asset) => new URL(asset, scope).href === requestedPath);
+  if (!cacheable && req.mode !== "navigate") return;
 
-      return fetch(req)
-        .then((response) => {
-          if (response && response.status === 200 && response.type === "basic") {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(req, copy).catch(() => {});
-            });
-          }
-          return response;
-        })
-        .catch(() => {
-          if (req.mode === "navigate") {
-            return caches.match("./index.html");
-          }
+  event.respondWith(
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(req, { ignoreSearch: true }).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).catch(() => {
+          if (req.mode === "navigate") return cache.match("./index.html");
           return new Response("Offline", { status: 503, statusText: "Offline" });
         });
-    })
+      })
+    )
   );
 });

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "backtrace-finder"
-version = "1.0.2"
+version = "1.0.3"
 description = "Local-first PC + Tailscale/LAN reverse-screenshot source finder for PDFs, DOCX, PPTX, Markdown, images, and video frames."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -12,7 +12,7 @@ authors = [{ name = "ayushagarwal-code" }]
 requires-python = ">=3.10"
 dependencies = [
   "flask>=3.0",
-  "pypdf>=4.0",
+  "pypdf>=7.2,<8",
   "pypdfium2>=4.30,<6",
   "pillow>=10.0",
 ]

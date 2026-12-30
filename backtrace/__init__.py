@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 APP_NAME = "BackTrace"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5076

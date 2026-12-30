@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -127,6 +128,7 @@ class BackTraceStore:
 
             CREATE INDEX IF NOT EXISTS idx_entries_file ON entries(file_id);
             CREATE INDEX IF NOT EXISTS idx_entries_dhash ON entries(dhash);
+            CREATE INDEX IF NOT EXISTS idx_entries_thumb ON entries(thumb_name);
 
             CREATE TABLE IF NOT EXISTS search_history (
                 id TEXT PRIMARY KEY,
@@ -195,8 +197,11 @@ class BackTraceStore:
         return data
 
     def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
-        current = self.get_settings()
-        with self._lock:
+        with self._lock, self._conn:
+            current = self.get_settings()
+            for key in ("visual_weight", "text_weight", "video_interval_seconds", "video_max_frames", "max_results", "min_confidence_pct"):
+                if key in updates and not math.isfinite(float(updates[key])):
+                    raise ValueError(f"{key} must be finite")
             if "video_interval_seconds" in updates:
                 val = max(2, min(120, int(updates["video_interval_seconds"])))
                 current["video_interval_seconds"] = val
@@ -224,7 +229,6 @@ class BackTraceStore:
                     "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
                     (key, json.dumps(val)),
                 )
-            self._conn.commit()
         return current
 
     # --- Folders ---
@@ -333,6 +337,13 @@ class BackTraceStore:
         for row in thumbs:
             self._safe_delete_thumb(row["thumb_name"])
         return cur.rowcount > 0
+
+    def has_thumbnail(self, thumb_name: str) -> bool:
+        """Only committed index thumbnails may be served; crash-orphaned images are private."""
+        with self._lock:
+            return self._conn.execute(
+                "SELECT 1 FROM entries WHERE thumb_name = ? LIMIT 1", (thumb_name,)
+            ).fetchone() is not None
 
     def _safe_delete_thumb(self, thumb_name: str) -> None:
         if not thumb_name:

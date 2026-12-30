@@ -34,7 +34,7 @@ from .security import (
     is_within_root,
     read_safe_zip_member,
     safe_relative_display_path,
-    validate_root_folder,
+    validate_registered_root,
     validate_xml_bytes,
 )
 from .store import BackTraceStore, _utc_now
@@ -67,6 +67,7 @@ _SKIP_DIR_NAMES = frozenset(
 )
 _MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
 _MAX_PDF_IMAGE_BYTES = 8 * 1024 * 1024
+_MAX_PDF_FILE_BYTES = 128 * 1024 * 1024
 _MAX_INDEX_FILES_PER_ROOT = 5000
 _WHITESPACE_RE = re.compile(r"\s+")
 _HEADING_MD_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -133,8 +134,10 @@ def parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> 
 
 def _parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) -> List[Dict[str, Any]]:
     """Extract text, page renders and alternate embedded diagram fingerprints."""
+    if path.stat().st_size > _MAX_PDF_FILE_BYTES:
+        raise IndexerError("PDF exceeds the 128 MiB indexing limit.")
     if _pypdf_mod is None:
-        return []
+        raise IndexerError("PDF parser unavailable; previous index retained.")
     entries: List[Dict[str, Any]] = []
     renderer = None
     if pypdfium2 is not None:
@@ -786,7 +789,7 @@ class LibraryIndexer:
         if folder is None:
             raise IndexerError("Folder not found.")
         try:
-            root_real = validate_root_folder(folder["root_path"])
+            root_real = validate_registered_root(folder["root_path"])
         except SecurityError as exc:
             self.store.update_folder_status(folder_id, "offline")
             raise IndexerError(str(exc)) from exc

@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import os
+import stat
 import re
 import secrets
 import socket
@@ -17,6 +19,7 @@ from urllib.parse import urlsplit
 
 from flask import (
     Flask,
+    g,
     Response,
     jsonify,
     redirect,
@@ -390,6 +393,38 @@ def create_app(
             return Response("Invalid Host header.", status=400, mimetype="text/plain")
         return None
 
+    @app.before_request
+    def _validate_request_shape() -> Optional[Response]:
+        if request.is_json and request.method in ("POST", "PUT", "PATCH"):
+            # Preserve existing auth/CSRF-before-parse boundary for untrusted requests.
+            if request.path == "/pair":
+                if not _check_csrf():
+                    return None
+            elif not _is_authorized() or not _check_csrf():
+                return None
+            if not isinstance(request.get_json(silent=True), dict):
+                return jsonify({"error": "Expected a JSON object."}), 400
+        return None
+
+    # Limit simultaneous resource-heavy search requests while leaving other API routes responsive.
+    search_slots = threading.BoundedSemaphore(2)
+
+    @app.before_request
+    def _admit_search() -> Optional[Response]:
+        if request.path in ("/api/find", "/api/search", "/api/demo/run"):
+            if not search_slots.acquire(blocking=False):
+                response = jsonify({"error": "BackTrace is busy. Please retry in a few seconds."})
+                response.status_code = 429
+                response.headers["Retry-After"] = "2"
+                return response
+            g.backtrace_search_slot = True
+        return None
+
+    @app.teardown_request
+    def _release_search_slot(_error: Optional[BaseException]) -> None:
+        if g.pop("backtrace_search_slot", False):
+            search_slots.release()
+
     @app.after_request
     def _apply_security_headers(response: Response) -> Response:
         if "Content-Security-Policy" not in response.headers:
@@ -614,7 +649,7 @@ def create_app(
         auth_err = _require_api_auth()
         if auth_err is not None:
             return auth_err
-        q = (request.args.get("q") or "").strip()
+        q = (request.args.get("q") or "").strip()[:2000]
         file_type = (request.args.get("file_type") or "").strip().lower()
         res = find_sources(
             active_store,
@@ -849,7 +884,7 @@ def create_app(
         if auth_err is not None:
             return auth_err
         file_type = (request.args.get("file_type") or "").strip().lower()
-        query = (request.args.get("q") or "").strip()
+        query = (request.args.get("q") or "").strip()[:2000]
         folder_id = (request.args.get("folder_id") or "").strip()
         return jsonify({"files": active_store.list_files(file_type=file_type, folder_id=folder_id, query=query, limit=200)})
 
@@ -866,15 +901,51 @@ def create_app(
         except SecurityError as exc:
             return jsonify({"error": str(exc)}), 403
 
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            descriptor = os.open(real_path, flags)
+            try:
+                handle = os.fdopen(descriptor, "rb")
+            except Exception:
+                os.close(descriptor)
+                raise
+        except OSError:
+            return jsonify({"error": "Indexed file is no longer readable."}), 409
+        try:
+            before = os.fstat(handle.fileno())
+            if not stat.S_ISREG(before.st_mode):
+                raise SecurityError("Source is not a regular file.")
+            digest = hashlib.sha256()
+            # A registered pathname can be reused for a different file. Verify exact indexed bytes.
+            if before.st_size != file_row["size_bytes"] or before.st_mtime_ns != file_row["mtime_ns"]:
+                raise SecurityError("Source changed since indexing; rescan before downloading.")
+            for chunk in iter(lambda: handle.read(_STREAM_CHUNK_SIZE), b""):
+                digest.update(chunk)
+            after = os.fstat(handle.fileno())
+            if (
+                not file_row.get("sha256")
+                or not hmac.compare_digest(digest.hexdigest(), file_row["sha256"])
+                or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+            ):
+                raise SecurityError("Source changed since indexing; rescan before downloading.")
+            handle.seek(0)
+        except (OSError, SecurityError):
+            handle.close()
+            return jsonify({"error": "Source changed or became unreadable; force a reindex before downloading."}), 409
+
         def _stream() -> Iterator[bytes]:
-            with real_path.open("rb") as handle:
+            try:
                 while True:
                     chunk = handle.read(_STREAM_CHUNK_SIZE)
                     if not chunk:
                         break
                     yield chunk
+            finally:
+                handle.close()
 
         resp = Response(stream_with_context(_stream()), mimetype="application/octet-stream")
+        resp.call_on_close(handle.close)
         resp.headers["Content-Disposition"] = format_attachment_header(file_row["file_name"])
         resp.headers["Content-Security-Policy"] = _DOWNLOAD_CSP
         return resp
@@ -885,8 +956,10 @@ def create_app(
         if auth_err is not None:
             return auth_err
         safe_name = Path(thumb_name).name
-        if not _SAFE_THUMB_RE.match(safe_name):
+        if not _SAFE_THUMB_RE.fullmatch(safe_name):
             return jsonify({"error": "Invalid thumbnail name."}), 400
+        if not active_store.has_thumbnail(safe_name):
+            return jsonify({"error": "Thumbnail not found."}), 404
         try:
             target = resolve_authorized_file(active_store.thumb_dir, active_store.thumb_dir / safe_name)
         except SecurityError:
@@ -953,7 +1026,7 @@ def create_app(
         body = request.get_json(silent=True) or {}
         try:
             updated = active_store.update_settings(body)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             return jsonify({"error": f"Invalid setting value: {exc}"}), 400
         active_store.log_activity("settings_updated", "Preferences saved", "Updated search weighting or video sampling options.", actor=_actor_name())
         return jsonify({"settings": updated})

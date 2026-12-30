@@ -172,12 +172,21 @@ def _cmd_web(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_check_updates(_args: argparse.Namespace) -> int:
+    _safe_print(f"{APP_NAME} {__version__}")
+    _safe_print("Official releases: https://github.com/ayushagarwal-code/BackTrace/releases/latest")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="backtrace", description=f"{APP_NAME} — Local reverse-screenshot source finder")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     parser.add_argument("--data-dir", default=None, help="Override local SQLite/thumbnail data directory")
 
     sub = parser.add_subparsers(dest="command")
+
+    p_updates = sub.add_parser("check-updates", help="Print installed version and official release URL without network access")
+    p_updates.set_defaults(func=_cmd_check_updates)
 
     p_idx = sub.add_parser("index", help="Index an authorized PC folder")
     p_idx.add_argument("folder", help="Path to folder to index")
