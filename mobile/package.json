@@ -1,6 +1,6 @@
 {
   "name": "backtrace-mobile",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "BackTrace offline-ready PWA and Capacitor Android companion with native ACTION_SEND Share Sheet visual and text source matching.",
   "scripts": {

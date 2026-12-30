@@ -755,6 +755,7 @@ class LibraryIndexer:
         self._progress: Dict[str, Any] = {
             "running": False,
             "folder_label": "",
+            "folder_id": "",
             "files_done": 0,
             "files_total": 0,
             "skipped_unchanged": 0,
@@ -801,6 +802,7 @@ class LibraryIndexer:
         self._set_progress(
             running=True,
             folder_label=folder["label"],
+            folder_id=folder_id,
             files_done=0,
             files_total=0,
             skipped_unchanged=0,

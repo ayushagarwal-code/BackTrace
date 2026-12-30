@@ -963,7 +963,14 @@
         item.appendChild(main);
 
         var actions = el("div", "row-wrap");
-        actions.appendChild(el("span", "badge badge-ok", fo.status));
+        if (fo.status === "indexing" && fo.scan_state !== "active_here") {
+          actions.appendChild(el("span", "badge badge-warn", "Scan status unconfirmed"));
+          main.appendChild(el("p", "muted", "A scan may have been interrupted or may be running in another instance. Previous committed results remain available. If no other scan is active, re-index this folder."));
+        } else if (fo.status === "indexing") {
+          actions.appendChild(el("span", "badge badge-accent", "Indexing in this instance"));
+        } else {
+          actions.appendChild(el("span", "badge " + (fo.status === "ready" ? "badge-ok" : "badge-warn"), fo.status));
+        }
         var rBtn = el("button", "btn btn-sm", "Re-index");
         rBtn.type = "button";
         rBtn.addEventListener("click", async function () {
