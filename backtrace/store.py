@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .security import safe_strip_control
+from .security import safe_strip_control, validate_root_folder
 
 
 class StoreError(RuntimeError):
@@ -241,6 +241,12 @@ class BackTraceStore:
         watch_active: bool = True,
         is_demo: bool = False,
     ) -> Dict[str, Any]:
+        # Store the resolved name once, at explicit registration. Windows may
+        # expand an 8.3 temporary-directory alias or normalize a drive path;
+        # comparing the original spelling against realpath later would reject
+        # legitimate roots. Never re-resolve and overwrite existing roots
+        # during a scan, since that would bless a redirected ancestor.
+        root_path = str(validate_root_folder(root_path))
         folder_id = str(uuid.uuid4())
         now = _utc_now()
         clean_label = safe_strip_control(label, 80) or Path(root_path).name or "Library Folder"

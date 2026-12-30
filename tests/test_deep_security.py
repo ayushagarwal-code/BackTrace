@@ -64,6 +64,26 @@ class DeepSecurity(unittest.TestCase):
         (self.store.thumb_dir / "orphan-test.jpg").write_bytes(b"synthetic stale thumbnail")
         self.assertEqual(self.client.get("/api/thumbs/orphan-test.jpg").status_code, 404)
 
+    def test_registered_root_is_canonical_even_for_noncanonical_input(self):
+        # TemporaryDirectory may use a Windows short pathname. Assert that
+        # registration, rather than a later scan, expands that alias.
+        self.assertEqual(self.store.get_folder(self.folder)["root_path"],
+                         str(Path(os.path.realpath(self.lib))))
+        alias = str(self.lib / ".." / self.lib.name)
+        duplicate = self.store.add_folder("Same library", alias)
+        self.assertEqual(duplicate["id"], self.folder)
+        self.assertEqual(self.index()["errors"], 0)
+
+    def test_registered_root_normalizes_realpath_at_persistence_boundary(self):
+        # Emulate an OS that expands a short/aliased spelling. Even on POSIX
+        # the store must persist the actual directory, not the supplied alias.
+        canonical = str(Path(os.path.realpath(self.lib)))
+        alias = str(self.root / "SHORT~1")
+        with mock.patch("backtrace.security.os.path.realpath", return_value=canonical):
+            duplicate = self.store.add_folder("Alias library", alias)
+        self.assertEqual(duplicate["id"], self.folder)
+        self.assertEqual(duplicate["root_path"], canonical)
+
     def test_redirected_registered_root_is_not_reindexed(self):
         ancestor = self.root / "original"
         ancestor.mkdir()

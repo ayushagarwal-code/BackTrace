@@ -20,7 +20,7 @@ BackTrace is built around strict local-first containment:
 
 ## Dependency audit notes (v1.0.3)
 
-The PDF dependency requires a patched pypdf 7.2+ version (CVE-2026-150312). A current Pillow advisory, CVE-2026-137940, had no published fixed version in the tested advisory database. It affects ImageMath signed integer division/modulo; BackTrace does not call ImageMath and normalizes decoded images to RGB, which limits this specific exposure. This is not a blanket guarantee for native image parsing or other advisories. Keep dependencies current and only index files you trust.
+The PDF dependency requires a patched pypdf 7.2+ version (CVE-2026-150312). A current Pillow advisory, CVE-2026-137940, had no published fixed version in the tested advisory database. It affects ImageMath division/modulo on integer values that may be negative; BackTrace does not call ImageMath and normalizes decoded images to RGB, which limits this specific exposure. This is not a blanket guarantee for native image parsing or other advisories. Keep dependencies current and only index files you trust.
 
 ## Reporting a Vulnerability
 
