@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.2 — 2026-12-30
+
+- Roll back a failed index replacement atomically; serialize scans and preserve existing records after capped or unreadable directory scans.
+- Detect changed sources before committing; use generation-specific thumbnails so failed reindexing preserves the prior thumbnail.
+- Surface incomplete PDF and oversized-text parsing errors instead of replacing searchable entries with empty data.
+- Reduce repeated search work, bound query size, and validate offline index schema and numeric fields.
+
 ## v1.0.1 — 2026-12-29
 
 - Reject low-detail screenshots, label uncertain similarity and sampled video timestamps, and align desktop/mobile visual scoring.

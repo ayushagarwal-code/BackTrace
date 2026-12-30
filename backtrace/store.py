@@ -59,6 +59,7 @@ class BackTraceStore:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.execute("PRAGMA trusted_schema=OFF")
             self._init_schema()
             self._seed_defaults()
 
@@ -392,7 +393,7 @@ class BackTraceStore:
     ) -> str:
         now = _utc_now()
         old_thumbs: List[str] = []
-        with self._lock:
+        with self._lock, self._conn:
             existing = self._conn.execute(
                 "SELECT id FROM files WHERE folder_id = ? AND rel_path = ?",
                 (folder_id, rel_path),
@@ -472,14 +473,13 @@ class BackTraceStore:
                         1 if is_demo else 0,
                     ),
                 )
-            self._conn.commit()
         for old_t in old_thumbs:
             if old_t not in new_thumbs:
                 self._safe_delete_thumb(old_t)
         return file_id
 
     def prune_missing_files(self, folder_id: str, valid_rel_paths: set[str]) -> int:
-        with self._lock:
+        with self._lock, self._conn:
             rows = self._conn.execute(
                 "SELECT id, rel_path FROM files WHERE folder_id = ?",
                 (folder_id,),
@@ -495,8 +495,6 @@ class BackTraceStore:
                     old_thumbs.extend(r["thumb_name"] for r in trows)
                     self._conn.execute("DELETE FROM files WHERE id = ?", (row["id"],))
                     removed += 1
-            if removed:
-                self._conn.commit()
         for t in old_thumbs:
             self._safe_delete_thumb(t)
         return removed

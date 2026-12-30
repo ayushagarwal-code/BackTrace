@@ -47,7 +47,7 @@ You can also export an **Offline Compact Index JSON** from **My Devices** contai
 
 ## Mobile App (Android APK & Offline Web App)
 
-BackTrace Mobile (`v1.0.1`) brings the same five-tab reverse source finder (**Home · Search · Scan · Activity · Settings**) to Android and mobile browsers:
+BackTrace Mobile (`v1.0.2`) brings the same five-tab reverse source finder (**Home · Search · Scan · Activity · Settings**) to Android and mobile browsers:
 
 - **Offline-first PWA:** Open the GitHub Pages web app directly (works offline after first load with the built-in 33-item Demo Study Library) or import an **Offline Compact Index JSON** exported from BackTrace desktop. Compact text search covers excerpts only; opt in to the full indexed-text export for broader offline search. Keep exports private. Re-index folders and export again after upgrading to obtain the new page and region fingerprints. Older compact indexes lack some visual features.
 - **Android APK (`Share → BackTrace`):** Download `BackTrace-android.apk` and `BackTrace-android.apk.sha256` from the [Releases page](https://github.com/ayushagarwal-code/BackTrace/releases) and verify the SHA-256 checksum before installing. Share any screenshot or snippet straight from Android's share sheet to compute on-device **64-bit `dHash`/`aHash` + 4×4 RGB tile signatures** and trace the source immediately.

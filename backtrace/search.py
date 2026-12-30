@@ -188,18 +188,20 @@ def find_sources(
         elif not use_ocr:
             notices.append("OCR is disabled; only visual similarity and entered text are available.")
 
-    combined_text = " ".join(part for part in (query_text.strip(), ocr_text.strip()) if part).strip()
+    # Match mobile's query cap; keep OCR bounded independently.
+    query_text = query_text.strip()[:2000]
+    combined_text = " ".join(part for part in (query_text, ocr_text.strip()[:2000]) if part).strip()
     query_tokens = tokenize(combined_text)
 
     entries = store.list_all_entries_for_search(file_type=file_type)
     docs_tokens = [
         tokenize(f"{e.get('file_title', '')} {e.get('file_name', '')} {e.get('heading', '')} {e.get('text_content', '')}")
         for e in entries
-    ]
+    ] if query_tokens else []
     text_scores = _bm25_scores(query_tokens, docs_tokens) if query_tokens else [0.0] * len(entries)
 
     ranked: List[Dict[str, Any]] = []
-    for entry, t_score in zip(entries, text_scores):
+    for idx, (entry, t_score) in enumerate(zip(entries, text_scores)):
         v_score = 0.0
         v_reason = ""
         has_visual = bool(entry.get("dhash"))
@@ -239,7 +241,8 @@ def find_sources(
         if v_reason and v_score >= 0.35:
             reasons.append(v_reason)
         if query_tokens and t_score >= 0.15:
-            matched_terms = [t for t in dict.fromkeys(query_tokens) if t in set(tokenize(f"{entry.get('file_title','')} {entry.get('heading','')} {entry.get('text_content','')}"))]
+            doc_terms = set(docs_tokens[idx])
+            matched_terms = [t for t in dict.fromkeys(query_tokens) if t in doc_terms]
             if matched_terms:
                 reasons.append("Matched terms: " + ", ".join(matched_terms[:6]))
         if not reasons:
@@ -290,9 +293,10 @@ def find_sources(
 
     ranked.sort(key=lambda m: (m["confidence"], m["visual_score"], m["text_score"]), reverse=True)
     grouped: List[Dict[str, Any]] = []
+    grouped_by_file: Dict[str, List[Dict[str, Any]]] = {}
     for match in ranked:
-        previous = next((other for other in grouped if
-            match.get("sample_interval_sec") and other["file_id"] == match["file_id"] and
+        previous = next((other for other in grouped_by_file.get(match["file_id"], []) if
+            match.get("sample_interval_sec") and
             abs(other["confidence"] - match["confidence"]) <= 2.0 and
             other.get("timestamp_sec") is not None and match["timestamp_sec"] is not None and
             match["timestamp_sec"] >= other.get("sample_range_start", other["timestamp_sec"]) - match["sample_interval_sec"] * 1.1 and
@@ -305,6 +309,8 @@ def find_sources(
             previous["source_label"] = format_source_label(previous)
         else:
             grouped.append(match)
+            if match.get("timestamp_sec") is not None:
+                grouped_by_file.setdefault(match["file_id"], []).append(match)
     top_matches = grouped[:max(1, max_results)]
 
     kind = "hybrid" if (image_bytes is not None and query_text.strip()) else ("image" if image_bytes is not None else "text")
