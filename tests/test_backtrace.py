@@ -144,6 +144,9 @@ class BackTraceCoreTests(unittest.TestCase):
     def test_path_containment_and_graceful_missing_optional_deps(self) -> None:
         folder = self.root / "safe_root"
         folder.mkdir()
+        # Production authorization receives the persisted canonical watch root.
+        # A Windows TemporaryDirectory may be spelled using an 8.3 alias.
+        folder = Path(self.store.add_folder("Safe Root", str(folder))["root_path"])
         inside = folder / "ok.txt"
         inside.write_text("ok", encoding="utf-8")
         outside = self.root / "secret.txt"
