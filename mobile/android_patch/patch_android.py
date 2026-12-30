@@ -531,7 +531,7 @@ def patch_build_gradle(gradle_path: Path, version_code: int, version_name: str) 
     if vc_count == 0:
         raise ValueError("Could not locate versionCode in app/build.gradle")
 
-    safe_vname = re.sub(r"[^0-9A-Za-z._+-]", "", version_name) or "1.0.3"
+    safe_vname = re.sub(r"[^0-9A-Za-z._+-]", "", version_name) or "1.0.4"
     content, vn_count = re.subn(
         r'\bversionName\s+"[^"]*"',
         f'versionName "{safe_vname}"',
@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Patch Capacitor Android project for BackTrace.")
     parser.add_argument("--android-dir", required=True, help="Path to Capacitor android/ directory")
     parser.add_argument("--version-code", type=int, default=100001, help="Monotonic Android versionCode")
-    parser.add_argument("--version-name", default="1.0.3", help="Android versionName")
+    parser.add_argument("--version-name", default="1.0.4", help="Android versionName")
     args = parser.parse_args(argv)
 
     android_dir = Path(args.android_dir).resolve()

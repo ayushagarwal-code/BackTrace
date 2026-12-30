@@ -45,6 +45,8 @@
     selectedPreviewUrl: "",
     libraryFilter: "",
     libraryQuery: "",
+    libraryOffset: 0,
+    finderQuery: "",
     universalQuery: "",
     universalResults: null,
     cmdIndex: 0
@@ -225,6 +227,7 @@
       state.activeResults = data.latest_search && data.latest_search.matches && data.latest_search.matches.length
         ? data.latest_search
         : null;
+      state.finderQuery = (data.latest_search && data.latest_search.query_text) || "";
     }
     updateSidebarStatus();
     renderView();
@@ -257,10 +260,12 @@
         body: JSON.stringify({ id: queryId })
       });
       state.activeResults = res;
+      state.finderQuery = res.query_text || "";
       if (queryId === "demo-screenshot") {
         state.selectedFile = null;
         state.selectedPreviewUrl = "/api/demo/probe-image?ts=" + Date.now();
       } else {
+        state.selectedFile = null;
         state.selectedPreviewUrl = "";
       }
       await refreshBootstrap(true);
@@ -275,6 +280,7 @@
       showToast("Drop a screenshot or enter a text clue first.", "err");
       return;
     }
+    state.finderQuery = String(queryText || "");
     try {
       var res;
       if (fileObj) {
@@ -463,6 +469,7 @@
       clrBtn.type = "button";
       clrBtn.addEventListener("click", function () {
         state.selectedFile = null;
+        if (state.selectedPreviewUrl.indexOf("blob:") === 0) URL.revokeObjectURL(state.selectedPreviewUrl);
         state.selectedPreviewUrl = "";
         renderView();
       });
@@ -476,9 +483,8 @@
     txtInput.className = "text-input";
     txtInput.placeholder = "Paste text from screenshot...";
     txtInput.setAttribute("aria-label", "Text snippet from screenshot");
-    if (state.activeResults && state.activeResults.query_text && !opts.compact) {
-      txtInput.value = state.activeResults.query_text;
-    }
+    txtInput.value = state.finderQuery;
+    txtInput.addEventListener("input", function () { state.finderQuery = txtInput.value; });
 
     var goBtn = el("button", "btn btn-primary", "Find Source");
     goBtn.type = "button";
@@ -703,7 +709,30 @@
       ur.matches.forEach(function (m) { mList.appendChild(buildMatchCard(m)); });
       resCard.appendChild(mList);
       mount.appendChild(resCard);
-    } else if (ur) {
+    }
+    if (ur && ur.files && ur.files.length) {
+      var filesCard = el("section", "card");
+      filesCard.appendChild(el("h3", "card-title", "Matching Files (" + ur.files.length + ")"));
+      var filesGrid = el("div", "lib-grid");
+      ur.files.forEach(function (file) { filesGrid.appendChild(buildLibraryCard(file)); });
+      filesCard.appendChild(filesGrid);
+      mount.appendChild(filesCard);
+    }
+    if (ur && ur.folders && ur.folders.length) {
+      var foldersCard = el("section", "card");
+      foldersCard.appendChild(el("h3", "card-title", "Matching Watch Folders (" + ur.folders.length + ")"));
+      ur.folders.forEach(function (folder) {
+        var note = el("div", "list-item");
+        note.appendChild(el("p", "list-item-title", folder.label));
+        var open = el("button", "btn btn-sm", "Manage Watch Folders");
+        open.type = "button";
+        open.addEventListener("click", function () { navigate("folders"); });
+        note.appendChild(open);
+        foldersCard.appendChild(note);
+      });
+      mount.appendChild(foldersCard);
+    }
+    if (ur && !(ur.matches || []).length && !(ur.files || []).length && !(ur.folders || []).length) {
       var empty = el("div", "empty-state");
       empty.appendChild(el("h3", "", "No matching entries"));
       empty.appendChild(el("p", "", "Try shorter keywords such as handshake, sliding window, or OSPF."));
@@ -711,21 +740,47 @@
     }
   }
 
+  function buildLibraryCard(fi) {
+    var fc = el("article", "lib-card");
+    var tbox = el("div", "lib-thumb-box");
+    if (fi.preview_thumb) {
+      var im = document.createElement("img");
+      im.src = "/api/thumbs/" + fi.preview_thumb;
+      im.alt = fi.file_name + " thumbnail";
+      im.loading = "lazy";
+      tbox.appendChild(im);
+    } else {
+      tbox.appendChild(svgIcon(fi.file_type || "text"));
+    }
+    fc.appendChild(tbox);
+    fc.appendChild(el("div", "list-item-title", fi.file_name));
+    fc.appendChild(el("div", "list-item-sub", fi.entry_count + " item(s) \u2022 " + formatBytes(fi.size_bytes)));
+    var foot = el("div", "row-wrap");
+    foot.appendChild(el("span", "badge badge-accent", String(fi.file_type || "").toUpperCase()));
+    if (fi.has_visual) foot.appendChild(el("span", "badge badge-ok", "Visual Hash"));
+    var dl = el("a", "btn btn-sm", "Download");
+    dl.href = "/api/files/" + fi.id + "/download";
+    dl.setAttribute("download", fi.file_name);
+    foot.appendChild(dl);
+    fc.appendChild(foot);
+    return fc;
+  }
+
   function renderLibraryView(mount) {
-    var files = state.data.files || [];
+    var pageSize = 60;
     var card = el("section", "card");
     var head = el("div", "card-header");
     var hLeft = el("div");
-    hLeft.appendChild(el("h2", "card-title", "Indexed Library (" + files.length + " files)"));
-    hLeft.appendChild(el("p", "card-desc", "Filter by file type or download authorized originals directly."));
+    hLeft.appendChild(el("h2", "card-title", "Indexed Library (" + Number((state.data.totals || {}).file_count || 0) + " files)"));
+    hLeft.appendChild(el("p", "card-desc", "Filter or search the full library. Browse files 60 at a time and download authorized originals."));
     head.appendChild(hLeft);
-
     var filters = [
       { key: "", label: "All" },
       { key: "pdf", label: "PDF" },
       { key: "docx", label: "DOCX" },
       { key: "pptx", label: "PPTX" },
       { key: "text", label: "MD/TXT" },
+      { key: "html", label: "HTML" },
       { key: "image", label: "Images" },
       { key: "video", label: "Videos" }
     ];
@@ -735,52 +790,77 @@
       b.type = "button";
       b.addEventListener("click", function () {
         state.libraryFilter = f.key;
+        state.libraryQuery = search.value.trim();
+        state.libraryOffset = 0;
         renderView();
       });
       chips.appendChild(b);
     });
     head.appendChild(chips);
     card.appendChild(head);
-
-    var filtered = files.filter(function (item) {
-      return !state.libraryFilter || item.file_type === state.libraryFilter;
-    });
-
-    if (!filtered.length) {
-      var empty = el("div", "empty-state");
-      empty.appendChild(el("h3", "", "No files in this view"));
-      empty.appendChild(el("p", "", "Add a folder under Watch Folders or load the Demo Library."));
-      card.appendChild(empty);
-    } else {
-      var grid = el("div", "lib-grid");
-      filtered.forEach(function (fi) {
-        var fc = el("article", "lib-card");
-        var tbox = el("div", "lib-thumb-box");
-        if (fi.preview_thumb) {
-          var im = document.createElement("img");
-          im.src = "/api/thumbs/" + fi.preview_thumb;
-          im.alt = fi.file_name + " thumbnail";
-          im.loading = "lazy";
-          tbox.appendChild(im);
-        } else {
-          tbox.appendChild(svgIcon(fi.file_type || "text"));
-        }
-        fc.appendChild(tbox);
-        fc.appendChild(el("div", "list-item-title", fi.file_name));
-        fc.appendChild(el("div", "list-item-sub", fi.entry_count + " item(s) \u2022 " + formatBytes(fi.size_bytes)));
-        var foot = el("div", "row-wrap");
-        foot.appendChild(el("span", "badge badge-accent", String(fi.file_type || "").toUpperCase()));
-        if (fi.has_visual) foot.appendChild(el("span", "badge badge-ok", "Visual Hash"));
-        var dl = el("a", "btn btn-sm", "Download");
-        dl.href = "/api/files/" + fi.id + "/download";
-        dl.setAttribute("download", fi.file_name);
-        foot.appendChild(dl);
-        fc.appendChild(foot);
-        grid.appendChild(fc);
-      });
-      card.appendChild(grid);
+    var bar = el("div", "search-bar-row");
+    var search = document.createElement("input");
+    search.type = "search";
+    search.className = "text-input";
+    search.placeholder = "Search file names and paths...";
+    search.setAttribute("aria-label", "Search indexed files");
+    search.value = state.libraryQuery;
+    function submitSearch() {
+      state.libraryQuery = search.value.trim();
+      state.libraryOffset = 0;
+      renderView();
     }
+    var searchButton = el("button", "btn btn-primary", "Search files");
+    searchButton.type = "button";
+    searchButton.addEventListener("click", submitSearch);
+    search.addEventListener("keydown", function (event) { if (event.key === "Enter") submitSearch(); });
+    bar.appendChild(search);
+    bar.appendChild(searchButton);
+    card.appendChild(bar);
+    var results = el("div", "stack");
+    results.setAttribute("aria-live", "polite");
+    results.appendChild(el("p", "muted", "Loading indexed files..."));
+    card.appendChild(results);
     mount.appendChild(card);
+    var offset = state.libraryOffset;
+    var path = "/api/files?limit=" + pageSize + "&offset=" + offset +
+      "&file_type=" + encodeURIComponent(state.libraryFilter) + "&q=" + encodeURIComponent(state.libraryQuery);
+    apiFetch(path).then(function (data) {
+      if (!mount.contains(card)) return;
+      clearEl(results);
+      var files = data.files || [];
+      if (!files.length) {
+        var empty = el("div", "empty-state");
+        empty.appendChild(el("h3", "", "No files in this view"));
+        empty.appendChild(el("p", "", "Try another filter or add a watched folder."));
+        results.appendChild(empty);
+      } else {
+        var grid = el("div", "lib-grid");
+        files.forEach(function (file) { grid.appendChild(buildLibraryCard(file)); });
+        results.appendChild(grid);
+      }
+      var nav = el("div", "row-wrap");
+      nav.appendChild(el("span", "muted", files.length ? "Showing " + (offset + 1) + "–" + (offset + files.length) : "No results"));
+      var prev = el("button", "btn btn-sm", "Previous");
+      prev.type = "button";
+      prev.disabled = offset === 0;
+      prev.addEventListener("click", function () { state.libraryOffset = Math.max(0, offset - pageSize); renderView(); });
+      var next = el("button", "btn btn-sm", "Next");
+      next.type = "button";
+      next.disabled = !data.has_more;
+      next.addEventListener("click", function () { state.libraryOffset = offset + pageSize; renderView(); });
+      nav.appendChild(prev);
+      nav.appendChild(next);
+      results.appendChild(nav);
+    }).catch(function (err) {
+      if (!mount.contains(card)) return;
+      clearEl(results);
+      results.appendChild(el("p", "muted", "Could not load library: " + err.message));
+      var retry = el("button", "btn btn-sm", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", renderView);
+      results.appendChild(retry);
+    });
   }
 
   function renderFoldersView(mount) {

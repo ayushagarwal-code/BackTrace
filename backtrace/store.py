@@ -523,6 +523,7 @@ class BackTraceStore:
         folder_id: str = "",
         query: str = "",
         limit: int = 200,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
         sql = [
             """
@@ -547,8 +548,8 @@ class BackTraceStore:
             like = f"%{query.strip().lower()}%"
             sql.append("AND (LOWER(fi.file_name) LIKE ? OR LOWER(fi.title) LIKE ? OR LOWER(fi.rel_path) LIKE ?)")
             params.extend([like, like, like])
-        sql.append("GROUP BY fi.id ORDER BY fi.indexed_at DESC LIMIT ?")
-        params.append(max(1, min(500, int(limit))))
+        sql.append("GROUP BY fi.id ORDER BY fi.indexed_at DESC, fi.id LIMIT ? OFFSET ?")
+        params.extend([max(1, min(500, int(limit))), max(0, min(1_000_000, int(offset)))])
         with self._lock:
             rows = self._conn.execute(" ".join(sql), params).fetchall()
         out = []

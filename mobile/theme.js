@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.3 — zero-FOUC strict-CSP theme bootstrapper. */
+/* BackTrace Mobile v1.0.4 — zero-FOUC strict-CSP theme bootstrapper. */
 
 (function () {
   var STORAGE_KEY = "backtrace-mobile-theme";

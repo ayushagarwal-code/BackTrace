@@ -14,7 +14,7 @@ from .demo import load_demo_library
 from .indexer import IndexerError, LibraryIndexer
 from .report import export_offline_index
 from .search import find_sources
-from .security import SecurityError, is_loopback_address, validate_root_folder
+from .security import MAX_IMAGE_UPLOAD_BYTES, SecurityError, is_loopback_address, validate_root_folder
 from .store import BackTraceStore
 from .web import create_app, detect_local_ips
 
@@ -78,7 +78,10 @@ def _cmd_find_image(args: argparse.Namespace) -> int:
         if not img_path.is_file():
             _safe_print(f"Error: Image file not found: {img_path}")
             return 2
-        raw = img_path.read_bytes()
+        with img_path.open("rb") as image:
+            raw = image.read(MAX_IMAGE_UPLOAD_BYTES + 1)
+        if len(raw) > MAX_IMAGE_UPLOAD_BYTES:
+            raise SecurityError("Image exceeds the 10 MB upload limit.")
         res = find_sources(
             store,
             image_bytes=raw,
@@ -98,7 +101,7 @@ def _cmd_find_image(args: argparse.Namespace) -> int:
             _safe_print(f"  {i}. [{m['badge']}] {m['file_name']} -> {m['locator']}")
             _safe_print(f"     {m['match_reason']}")
         return 0
-    except SecurityError as exc:
+    except (SecurityError, OSError) as exc:
         _safe_print(f"Error: {exc}")
         return 2
     finally:
