@@ -886,7 +886,16 @@ def create_app(
         file_type = (request.args.get("file_type") or "").strip().lower()
         query = (request.args.get("q") or "").strip()[:2000]
         folder_id = (request.args.get("folder_id") or "").strip()
-        return jsonify({"files": active_store.list_files(file_type=file_type, folder_id=folder_id, query=query, limit=200)})
+        try:
+            limit = int(request.args.get("limit", 200))
+            offset = int(request.args.get("offset", 0))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({"error": "Invalid library pagination."}), 400
+        if not (1 <= limit <= 200 and 0 <= offset <= 1_000_000):
+            return jsonify({"error": "Library pagination is outside supported bounds."}), 400
+        rows = active_store.list_files(file_type=file_type, folder_id=folder_id, query=query,
+                                       limit=limit + 1, offset=offset)
+        return jsonify({"files": rows[:limit], "offset": offset, "has_more": len(rows) > limit})
 
     @app.route("/api/files/<file_id>/download", methods=["GET"])
     def api_download_file(file_id: str) -> Any:

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.4 — 2026-12-30
+
+- Desktop Indexed Library now searches and filters all indexed files through bounded pages, rather than only the first 120.
+- Universal Search displays matching files and watched folders as well as content.
+- Preserve a typed text clue while choosing or clearing a screenshot; bound CLI image reads.
+
 ## v1.0.3 — 2026-12-30
 
 - Reject redirected watch roots, duplicate archive entries, invalid JSON and oversized PDFs.

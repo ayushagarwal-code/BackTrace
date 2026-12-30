@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.3 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
+/* BackTrace Mobile v1.0.4 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
 
 (function () {
   var STOPWORDS = new Set([
@@ -676,7 +676,7 @@
     return JSON.stringify(
       {
         app: "BackTrace Mobile",
-        version: "1.0.3",
+        version: "1.0.4",
         exported_at: new Date().toISOString(),
         mode: (meta && meta.modeLabel) || "Offline Demo Library",
         searchable_items: (meta && meta.entryCount) || 0,
@@ -702,7 +702,7 @@
     var lines = [
       "# BackTrace Mobile Match Report",
       "",
-      "- **Version:** 1.0.3",
+      "- **Version:** 1.0.4",
       "- **Exported:** " + new Date().toISOString(),
       "- **Library Mode:** " + ((meta && meta.modeLabel) || "Offline Demo Library"),
       "- **Searchable Items:** " + ((meta && meta.entryCount) || 0),
