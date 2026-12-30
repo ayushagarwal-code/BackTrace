@@ -100,6 +100,15 @@ def validate_root_folder(raw_path: str | Path) -> Path:
     return real_path
 
 
+def validate_registered_root(root_path: str | Path) -> Path:
+    """Reject a previously canonical watch root redirected through an ancestor symlink."""
+    real = validate_root_folder(root_path)
+    original = os.path.normcase(os.path.abspath(os.fspath(root_path)))
+    if original != os.path.normcase(str(real)):
+        raise SecurityError("Registered folder path changed; add the intended folder again.")
+    return real
+
+
 def is_within_root(target_real: str | Path, root_real: str | Path) -> bool:
     """Verify target_real resides inside root_real using os.path.commonpath."""
     try:
@@ -113,7 +122,7 @@ def is_within_root(target_real: str | Path, root_real: str | Path) -> bool:
 
 def resolve_authorized_file(root_path: str | Path, target_path: str | Path) -> Path:
     """Resolve target_path strictly beneath root_path, rejecting symlinks and traversal."""
-    root_real = validate_root_folder(root_path)
+    root_real = validate_registered_root(root_path)
     raw_target = str(target_path or "").strip()
     if not raw_target or "\x00" in raw_target:
         raise SecurityError("File path is empty or invalid.")
@@ -158,11 +167,15 @@ def inspect_zip_safety(
     if len(infos) > max_entries:
         raise SecurityError(f"Archive contains too many entries ({len(infos)} > {max_entries}).")
     total_uncompressed = 0
+    seen_names: set[str] = set()
     for info in infos:
         name = info.filename
         if "\x00" in name:
             raise SecurityError("Archive entry contains a null byte.")
         norm_name = name.replace("\\", "/")
+        if norm_name in seen_names:
+            raise SecurityError("Archive contains duplicate member paths.")
+        seen_names.add(norm_name)
         if norm_name.startswith("/") or re.match(r"^[A-Za-z]:", norm_name):
             raise SecurityError(f"Archive entry uses an absolute path: {name!r}")
         parts = [p for p in norm_name.split("/") if p]

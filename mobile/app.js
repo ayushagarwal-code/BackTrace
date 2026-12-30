@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.2 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
+/* BackTrace Mobile v1.0.3 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
 
 (function () {
   var SVG_NS = "http://www.w3.org/2000/svg";
@@ -1550,6 +1550,28 @@
       resetBtn
     );
 
+    var updateControl;
+    if (isNativeCapacitor()) {
+      updateControl = el("button", {type: "button", className: "btn btn-secondary btn-full", text: "Check for updates"});
+      updateControl.addEventListener("click", function () {
+        var plugin = getSharePlugin();
+        if (!plugin || typeof plugin.openOfficialUpdates !== "function") {
+          window.alert("Visit https://github.com/ayushagarwal-code/BackTrace/releases/latest in your browser.");
+          return;
+        }
+        plugin.openOfficialUpdates().catch(function () {
+          window.alert("Visit https://github.com/ayushagarwal-code/BackTrace/releases/latest in your browser.");
+        });
+      });
+    } else {
+      updateControl = el("a", {href: "https://github.com/ayushagarwal-code/BackTrace/releases/latest", target: "_blank", rel: "noopener noreferrer", className: "btn btn-secondary btn-full", text: "Check for updates"});
+    }
+    var updateCard = el("div", {className: "card stack-sm"},
+      el("h2", {className: "card-title", text: "BackTrace v1.0.3"}),
+      el("p", {className: "body-muted", text: "Optional: open the official release page in your browser. BackTrace continues working offline."}),
+      updateControl
+    );
+    root.appendChild(updateCard);
     root.appendChild(stepsCard);
     root.appendChild(pairCard);
     root.appendChild(indexCard);
@@ -1746,7 +1768,31 @@
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator) || isNativeCapacitor()) return;
     function doRegister() {
-      navigator.serviceWorker.register("./sw.js").catch(function () {
+      navigator.serviceWorker.register("./sw.js").then(function (registration) {
+        var reloadChosen = false;
+        var banner = document.getElementById("pwa-update-banner");
+        var button = document.getElementById("pwa-update-button");
+        function offer(worker) {
+          if (!worker || !navigator.serviceWorker.controller || !banner || !button) return;
+          banner.hidden = false;
+          button.onclick = function () {
+            if (!window.confirm("Reload BackTrace to update? Finish any unsaved scans or edits first.")) return;
+            reloadChosen = true;
+            button.disabled = true;
+            worker.postMessage({type: "SKIP_WAITING"});
+          };
+        }
+        navigator.serviceWorker.addEventListener("controllerchange", function () {
+          if (reloadChosen) window.location.reload();
+        });
+        offer(registration.waiting);
+        registration.addEventListener("updatefound", function () {
+          var installing = registration.installing;
+          if (installing) installing.addEventListener("statechange", function () {
+            if (installing.state === "installed") offer(registration.waiting || installing);
+          });
+        });
+      }).catch(function () {
         /* Safe fallback when running on non-HTTPS origins or restricted contexts. */
       });
     }
