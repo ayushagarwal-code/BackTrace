@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.1 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
+/* BackTrace Mobile v1.0.2 — on-device Canvas perceptual hashing (dHash/aHash + 4x4 RGB tiles) & BM25 text matcher. */
 
 (function () {
   var STOPWORDS = new Set([
@@ -620,12 +620,15 @@
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
       throw new Error("Missing entries array. Expected a backtrace-offline-index-v1 JSON file.");
     }
+    if (parsed.schema !== "backtrace-offline-index-v1" || parsed.contains_raw_files === true) {
+      throw new Error("Unsupported index schema or raw-file payload. Export a fresh BackTrace compact index.");
+    }
     if (parsed.entries.length > 15000) throw new Error("Index exceeds the 15,000 item safety limit; use a smaller library or live PC search.");
     var includeText = parsed.text_coverage === "indexed_text";
     var cleanEntries = [];
     for (var i = 0; i < parsed.entries.length && i < 15000; i++) {
       var r = parsed.entries[i];
-      if (!r || typeof r !== "object") continue;
+      if (!r || typeof r !== "object" || Array.isArray(r)) continue;
       var ftype = sanitizeText(r.file_type || "text", 20).toLowerCase();
       if (!ALLOWED_FILE_TYPES.has(ftype)) ftype = "text";
       cleanEntries.push(Object.assign({
@@ -635,15 +638,15 @@
         file_title: sanitizeText(r.title || r.file_title || r.file_name || "", 180),
         file_type: ftype,
         ext: sanitizeText(r.ext || "", 12),
-        size_bytes: Math.max(0, Number(r.size_bytes) || 0),
+        size_bytes: Number.isSafeInteger(r.size_bytes) && r.size_bytes >= 0 ? r.size_bytes : 0,
         entry_type: sanitizeText(r.entry_type || "section", 24),
         locator: sanitizeText(r.locator || "Match", 120),
         heading: sanitizeText(r.heading || "", 180),
         snippet: sanitizeText(r.snippet || "", 260),
-        text_content: includeText && typeof r.text_content === "string" ? sanitizeText(r.text_content) : sanitizeText(String(r.snippet || ""), 260),
+        text_content: includeText && typeof r.text_content === "string" ? sanitizeText(r.text_content, 32000) : sanitizeText(String(r.snippet || ""), 260),
         visual_regions: Array.isArray(r.visual_regions) ? r.visual_regions.slice(0, 12).filter(function (v) { return v && typeof v === "object"; }).map(sanitizeFingerprint) : [],
-        orb_count: Math.max(0, Number(r.orb_count) || 0),
-        timestamp_sec: Number.isFinite(r.timestamp_sec) ? r.timestamp_sec : null,
+        orb_count: Number.isSafeInteger(r.orb_count) && r.orb_count >= 0 ? r.orb_count : 0,
+        timestamp_sec: Number.isFinite(r.timestamp_sec) && r.timestamp_sec >= 0 ? r.timestamp_sec : null,
         sample_interval_sec: Number.isFinite(r.sample_interval_sec) && r.sample_interval_sec > 0 ? r.sample_interval_sec : null,
         thumb_data_url: "",
       }, sanitizeFingerprint(r)));
@@ -673,7 +676,7 @@
     return JSON.stringify(
       {
         app: "BackTrace Mobile",
-        version: "1.0.1",
+        version: "1.0.2",
         exported_at: new Date().toISOString(),
         mode: (meta && meta.modeLabel) || "Offline Demo Library",
         searchable_items: (meta && meta.entryCount) || 0,
@@ -699,7 +702,7 @@
     var lines = [
       "# BackTrace Mobile Match Report",
       "",
-      "- **Version:** 1.0.1",
+      "- **Version:** 1.0.2",
       "- **Exported:** " + new Date().toISOString(),
       "- **Library Mode:** " + ((meta && meta.modeLabel) || "Offline Demo Library"),
       "- **Searchable Items:** " + ((meta && meta.entryCount) || 0),

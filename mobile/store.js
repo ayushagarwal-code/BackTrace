@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.1 — safe localStorage state persistence (PIN is never stored). */
+/* BackTrace Mobile v1.0.2 — safe localStorage state persistence (PIN is never stored). */
 
 (function () {
   var KEYS = {

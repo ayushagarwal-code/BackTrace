@@ -1,6 +1,6 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.1 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
+/* BackTrace Mobile v1.0.2 — Pure DOM UI controller (strict CSP, zero raw HTML injection). */
 
 (function () {
   var SVG_NS = "http://www.w3.org/2000/svg";

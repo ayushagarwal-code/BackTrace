@@ -1,8 +1,8 @@
 "use strict";
 
-/* BackTrace Mobile v1.0.1 — offline cache-first service worker. */
+/* BackTrace Mobile v1.0.2 — offline cache-first service worker. */
 
-const CACHE_NAME = "backtrace-mobile-v1.0.1-r1";
+const CACHE_NAME = "backtrace-mobile-v1.0.2-r1";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

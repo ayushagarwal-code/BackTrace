@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import threading
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
@@ -145,10 +146,8 @@ def _parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) ->
         with path.open("rb") as handle:
             reader = _pypdf_mod.PdfReader(handle)
             if getattr(reader, "is_encrypted", False):
-                try:
-                    reader.decrypt("")
-                except Exception:
-                    return []
+                if not reader.decrypt(""):
+                    raise IndexerError("PDF is password protected; unlock it before indexing.")
             pages = getattr(reader, "pages", [])
             for idx, page in enumerate(pages[:1000], start=1):
                 try:
@@ -211,8 +210,10 @@ def _parse_pdf_file(path: Path, thumb_dir: Optional[Path], thumb_prefix: str) ->
                             "meta": {"page": idx, "pdf_backend": _PDF_BACKEND, "has_embedded_image": bool(embedded), "page_rendered": rendered is not None, "visual_regions": variants, "has_detail": fp.get("has_detail")},
                         }
                     )
-    except Exception:
-        return entries
+    except IndexerError:
+        raise
+    except Exception as exc:
+        raise IndexerError("Could not finish parsing PDF; previous index retained.") from exc
     finally:
         if renderer is not None:
             renderer.close()
@@ -476,7 +477,7 @@ def parse_pptx_file(path: Path, thumb_dir: Optional[Path] = None, thumb_prefix: 
 def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
     """Chunk Markdown or TXT documents by headings or logical blocks with line numbers."""
     if path.stat().st_size > _MAX_TEXT_FILE_BYTES:
-        return []
+        raise IndexerError("Text or HTML source exceeds the 8 MiB indexing limit.")
     raw = path.read_text(encoding="utf-8", errors="replace")
     lines = raw.splitlines()
     if not lines:
@@ -487,6 +488,7 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
     cur_heading = _nice_title(path)
     cur_start = 1
     cur_buf: List[str] = []
+    cur_chars = 0
     sec_num = 0
 
     def _flush(end_line: int) -> None:
@@ -515,17 +517,21 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
                 if cur_buf:
                     _flush(line_no - 1)
                     cur_buf = []
+                    cur_chars = 0
                 cur_heading = _clean_text(match.group(2))
                 cur_start = line_no
                 continue
         else:
-            if not line.strip() and len(" ".join(cur_buf)) >= 500:
+            if not line.strip() and cur_chars >= 500:
                 _flush(line_no - 1)
                 cur_buf = []
+                cur_chars = 0
                 cur_start = line_no + 1
                 continue
         if line.strip():
-            cur_buf.append(line.strip())
+            cleaned = line.strip()
+            cur_chars += len(cleaned) + bool(cur_buf)
+            cur_buf.append(cleaned)
 
     if cur_buf:
         _flush(len(lines))
@@ -602,7 +608,7 @@ class _HTMLSectionExtractor(HTMLParser):
 
 def parse_html_file(path: Path) -> List[Dict[str, Any]]:
     if path.stat().st_size > _MAX_TEXT_FILE_BYTES:
-        return []
+        raise IndexerError("Text or HTML source exceeds the 8 MiB indexing limit.")
     raw = path.read_text(encoding="utf-8", errors="replace")
     parser = _HTMLSectionExtractor(_nice_title(path))
     parser.feed(raw)
@@ -742,6 +748,7 @@ class LibraryIndexer:
     def __init__(self, store: BackTraceStore) -> None:
         self.store = store
         self._lock = threading.Lock()
+        self._scan_lock = threading.Lock()
         self._progress: Dict[str, Any] = {
             "running": False,
             "folder_label": "",
@@ -767,6 +774,14 @@ class LibraryIndexer:
         force: bool = False,
         actor: str = "PC Host",
     ) -> Dict[str, Any]:
+        if not self._scan_lock.acquire(blocking=False):
+            raise IndexerError("Another library scan is already running. Try again when it finishes.")
+        try:
+            return self._index_folder(folder_id, force=force, actor=actor)
+        finally:
+            self._scan_lock.release()
+
+    def _index_folder(self, folder_id: str, *, force: bool, actor: str) -> Dict[str, Any]:
         folder = self.store.get_folder(folder_id)
         if folder is None:
             raise IndexerError("Folder not found.")
@@ -792,8 +807,12 @@ class LibraryIndexer:
 
         candidates: List[Tuple[Path, str, str]] = []
         skipped_symlinks = 0
+        walk_errors: List[OSError] = []
+        capped = False
         try:
-            for dirpath, dirnames, filenames in os.walk(str(root_real), followlinks=False):
+            for dirpath, dirnames, filenames in os.walk(
+                str(root_real), followlinks=False, onerror=walk_errors.append
+            ):
                 # Prune symlinked or noisy directories in-place.
                 kept_dirs = []
                 for dname in dirnames:
@@ -824,10 +843,14 @@ class LibraryIndexer:
                         if not is_within_root(file_real, root_real) or not file_real.is_file():
                             continue
                         rel_path = safe_relative_display_path(root_real, file_real)
-                    except (OSError, SecurityError):
+                    except OSError as exc:
+                        walk_errors.append(exc)
+                        continue
+                    except SecurityError:
                         continue
                     candidates.append((file_real, rel_path, file_type))
                 if len(candidates) >= _MAX_INDEX_FILES_PER_ROOT:
+                    capped = True
                     break
 
             self._set_progress(files_total=len(candidates))
@@ -837,9 +860,16 @@ class LibraryIndexer:
             error_count = 0
             entry_total = 0
             warnings: List[str] = []
+            if capped:
+                warnings.append("Scan reached the file limit; existing entries outside this partial scan are preserved.")
+            if walk_errors:
+                warnings.append("Some directories could not be read; missing-file pruning skipped for this scan.")
 
             for idx, (file_real, rel_path, file_type) in enumerate(candidates, start=1):
+                thumb_prefix = ""
                 try:
+                    if has_symlink_in_path(file_real, stop_at=root_real) or not is_within_root(file_real.resolve(), root_real):
+                        raise SecurityError("Source path changed during scan.")
                     stat_info = file_real.stat()
                     size_bytes = int(stat_info.st_size)
                     mtime_ns = int(stat_info.st_mtime_ns)
@@ -855,7 +885,7 @@ class LibraryIndexer:
                         self._set_progress(files_done=idx, skipped_unchanged=unchanged_count)
                         continue
 
-                    thumb_prefix = hashlib.sha256(f"{folder_id}:{rel_path}".encode("utf-8")).hexdigest()[:12]
+                    thumb_prefix = f"{hashlib.sha256(f'{folder_id}:{rel_path}'.encode('utf-8')).hexdigest()[:12]}_{uuid.uuid4().hex[:12]}"
                     entries, warn = self._extract_file_entries(
                         file_real,
                         file_type=file_type,
@@ -865,6 +895,14 @@ class LibraryIndexer:
                     if warn:
                         warnings.append(f"{file_real.name}: {warn}")
                     sha = _file_sha256_prefix(file_real)
+                    after = file_real.stat()
+                    if (
+                        not sha
+                        or has_symlink_in_path(file_real, stop_at=root_real)
+                        or (stat_info.st_dev, stat_info.st_ino, stat_info.st_size, stat_info.st_mtime_ns, stat_info.st_ctime_ns)
+                        != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                    ):
+                        raise IndexerError("Source changed or became unreadable during indexing; previous index retained. Retry the scan.")
                     self.store.upsert_file_with_entries(
                         folder_id=folder_id,
                         rel_path=rel_path,
@@ -882,14 +920,20 @@ class LibraryIndexer:
                     indexed_count += 1
                     entry_total += len(entries)
                 except SecurityError as exc:
+                    if thumb_prefix:
+                        for thumb in self.store.thumb_dir.glob(f"{thumb_prefix}_*.jpg"):
+                            self.store._safe_delete_thumb(thumb.name)
                     error_count += 1
                     warnings.append(f"{file_real.name}: blocked ({exc})")
                 except Exception as exc:
+                    if thumb_prefix:
+                        for thumb in self.store.thumb_dir.glob(f"{thumb_prefix}_*.jpg"):
+                            self.store._safe_delete_thumb(thumb.name)
                     error_count += 1
                     warnings.append(f"{file_real.name}: {exc}")
                 self._set_progress(files_done=idx, skipped_unchanged=unchanged_count, errors=error_count)
 
-            removed_count = self.store.prune_missing_files(folder_id, valid_rels)
+            removed_count = 0 if (capped or walk_errors) else self.store.prune_missing_files(folder_id, valid_rels)
             now = _utc_now()
             self.store.update_folder_status(folder_id, "ready", last_indexed_at=now)
             summary = (
@@ -897,12 +941,14 @@ class LibraryIndexer:
                 f"{unchanged_count} unchanged, {removed_count} pruned, "
                 f"{skipped_symlinks} symlink(s) skipped."
             )
+            if capped or walk_errors:
+                summary += " Partial scan: previous entries outside the scan were retained."
             self._set_progress(running=False, last_summary=summary)
             self.store.log_activity(
                 "folder_indexed",
                 f"Indexed {folder['label']}",
                 summary,
-                severity="warning" if error_count else "success",
+                severity="warning" if error_count or capped or walk_errors else "success",
                 actor=actor,
             )
             return {
