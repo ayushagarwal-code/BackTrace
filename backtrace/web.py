@@ -617,18 +617,37 @@ def create_app(
 
     # --- Bootstrap ---
 
+    def _folders_with_scan_state(progress: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Qualify persisted indexing state without changing shared database rows.
+
+        A different CLI or server process may legitimately be scanning the
+        same watched folder. A local process can confirm only its own scan.
+        """
+        folders = active_store.list_folders()
+        for folder in folders:
+            if folder["status"] == "indexing":
+                folder["scan_state"] = (
+                    "active_here"
+                    if progress.get("running") and progress.get("folder_id") == folder["id"]
+                    else "unconfirmed"
+                )
+            else:
+                folder["scan_state"] = "idle"
+        return folders
+
     @app.route("/api/bootstrap", methods=["GET"])
     def api_bootstrap() -> Any:
         auth_err = _require_api_auth()
         if auth_err is not None:
             return auth_err
+        progress = indexer.progress_snapshot()
         return jsonify(
             {
                 "app": {"name": APP_NAME, "version": __version__},
                 "connection": _connection_summary(),
                 "capabilities": detect_capabilities(),
                 "totals": active_store.dashboard_totals(),
-                "folders": active_store.list_folders(),
+                "folders": _folders_with_scan_state(progress),
                 "files": active_store.list_files(limit=120),
                 "history": active_store.list_search_history(limit=25),
                 "latest_search": _latest_match_snapshot(),
@@ -636,7 +655,7 @@ def create_app(
                 "devices": active_store.list_devices(include_revoked=True),
                 "activity": active_store.list_activity(limit=80),
                 "settings": active_store.get_settings(),
-                "progress": indexer.progress_snapshot(),
+                "progress": progress,
                 "has_demo": active_store.has_demo_data(),
                 "csrf_token": _ensure_csrf(),
             }
@@ -661,7 +680,7 @@ def create_app(
         files = active_store.list_files(file_type=file_type, query=q, limit=60)
         q_low = q.lower()
         folders = [
-            f for f in active_store.list_folders()
+            f for f in _folders_with_scan_state(indexer.progress_snapshot())
             if not q_low or q_low in f["label"].lower() or q_low in f["root_path"].lower()
         ]
         return jsonify(
@@ -810,7 +829,7 @@ def create_app(
         auth_err = _require_api_auth()
         if auth_err is not None:
             return auth_err
-        return jsonify({"folders": active_store.list_folders()})
+        return jsonify({"folders": _folders_with_scan_state(indexer.progress_snapshot())})
 
     @app.route("/api/folders", methods=["POST"])
     def api_add_folder() -> Any:
