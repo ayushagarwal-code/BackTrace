@@ -153,6 +153,22 @@ for(const q of ["सौर ऊर्जा परीक्षण", "CAFÉ RÉSUM
         self.assertEqual(len(frames), 3)
         self.assertEqual([round(f["timestamp_sec"], 2) for f in frames], [0.0, 2.0, 4.0])
 
+    def test_nested_headings_and_empty_sections_refresh_once(self):
+        from backtrace.indexer import parse_text_or_markdown
+        note = self.lib / "meeting.md"
+        note.write_text("# Penguin Migration\n\n## Field notes\nSeasonal distances\n# Glossary", encoding="utf-8")
+        entries = parse_text_or_markdown(note)
+        self.assertEqual([e["heading"] for e in entries], ["Penguin Migration", "Field notes", "Glossary"])
+        self.assertIn("Penguin Migration", entries[1]["text_content"])
+        self.assertNotIn("Penguin Migration", entries[2]["text_content"])
+        self.index()
+        self.store._conn.execute("UPDATE files SET index_version=2")
+        self.store._conn.commit()
+        self.assertEqual(self.indexer.index_folder(self.folder["id"])["indexed"], 1)
+        self.assertEqual(self.indexer.index_folder(self.folder["id"])["unchanged"], 1)
+        for q in ("Penguin Migration", "Field notes", "Seasonal distances", "Glossary"):
+            self.assertGreater(find_sources(self.store, query_text=q)["match_count"], 0, q)
+
     def test_old_index_schema_reindexed_once(self):
         img = Image.new("RGB", (200, 100), "white")
         ImageDraw.Draw(img).rectangle((20, 10, 70, 80), fill="red")

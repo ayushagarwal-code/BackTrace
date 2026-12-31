@@ -15,6 +15,11 @@ from typing import Any, Dict, List, Optional
 from .security import safe_strip_control, validate_root_folder
 
 
+def index_version_for(ext: str) -> int:
+    """Only Markdown needs the new heading-aware index format."""
+    return 3 if ext.lower() in (".md", ".markdown") else 2
+
+
 class StoreError(RuntimeError):
     """Raised when persistent storage operations fail."""
 
@@ -426,14 +431,14 @@ class BackTraceStore:
                 self._conn.execute(
                     """
                     UPDATE files SET abs_path=?, file_name=?, file_type=?, ext=?,
-                        size_bytes=?, mtime_ns=?, sha256=?, title=?, is_demo=?, indexed_at=?, index_version=2
+                        size_bytes=?, mtime_ns=?, sha256=?, title=?, is_demo=?, indexed_at=?, index_version=?
                     WHERE id=?
                     """,
                     (
                         abs_path, file_name, file_type, ext,
                         int(size_bytes), int(mtime_ns), sha256,
                         safe_strip_control(title, 180) or file_name,
-                        1 if is_demo else 0, now, file_id,
+                        1 if is_demo else 0, now, index_version_for(ext), file_id,
                     ),
                 )
             else:
@@ -442,14 +447,14 @@ class BackTraceStore:
                     """
                     INSERT INTO files (
                         id, folder_id, rel_path, abs_path, file_name, file_type, ext,
-                        size_bytes, mtime_ns, sha256, title, is_demo, indexed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        size_bytes, mtime_ns, sha256, title, is_demo, indexed_at, index_version
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         file_id, folder_id, rel_path, abs_path, file_name, file_type, ext,
                         int(size_bytes), int(mtime_ns), sha256,
                         safe_strip_control(title, 180) or file_name,
-                        1 if is_demo else 0, now,
+                        1 if is_demo else 0, now, index_version_for(ext),
                     ),
                 )
 

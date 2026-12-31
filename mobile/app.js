@@ -1567,7 +1567,7 @@
       updateControl = el("a", {href: "https://github.com/ayushagarwal-code/BackTrace/releases/latest", target: "_blank", rel: "noopener noreferrer", className: "btn btn-secondary btn-full", text: "Check for updates"});
     }
     var updateCard = el("div", {className: "card stack-sm"},
-      el("h2", {className: "card-title", text: "BackTrace v1.0.5"}),
+      el("h2", {className: "card-title", text: "BackTrace v1.0.6"}),
       el("p", {className: "body-muted", text: "Optional: open the official release page in your browser. BackTrace continues working offline."}),
       updateControl
     );

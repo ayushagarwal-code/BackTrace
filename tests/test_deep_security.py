@@ -210,7 +210,7 @@ class DeepSecurity(unittest.TestCase):
         self.assertIn("Check for updates",html)
         self.assertIn("https://github.com/ayushagarwal-code/BackTrace/releases/latest",html)
         result = subprocess.check_output([sys.executable,"-m","backtrace","check-updates"],text=True)
-        self.assertIn("BackTrace 1.0.5",result)
+        self.assertIn("BackTrace 1.0.6",result)
         self.assertIn("https://github.com/ayushagarwal-code/BackTrace/releases/latest",result)
         mobile = Path("mobile/app.js").read_text(encoding="utf-8")
         self.assertIn("plugin.openOfficialUpdates()",mobile)
@@ -229,7 +229,7 @@ let skipped=0, claims=0, result, wait;
 global.self={location:{origin:'https://example.invalid'},registration:{scope:'https://example.invalid/BackTrace/'},
 addEventListener:(name,fn)=>handlers[name]=fn,skipWaiting:async()=>{skipped++},clients:{claim:async()=>{claims++}}};
 global.caches={open:async name=>({addAll:async()=>{}, match:async req=>{lookedUp.push(name);return {data:'own content'}}}),
-keys:async()=>['backtrace-mobile-v1.0.2-r1','backtrace-mobile-v1.0.5-r1','PocketVault-v1'],
+keys:async()=>['backtrace-mobile-v1.0.2-r1','backtrace-mobile-v1.0.6-r1','PocketVault-v1'],
 delete:async name=>{deleted.push(name);}};
 global.fetch=()=>{throw new Error('unexpected network access')};
 require(process.argv[1]);
@@ -242,7 +242,7 @@ handlers.activate({waitUntil:p=>{wait=p}});await wait;
 if(deleted.join(',')!=='backtrace-mobile-v1.0.2-r1'||claims!==1)throw new Error('other app cache deleted');
 handlers.fetch({request:{url:'https://example.invalid/BackTrace/engine.js',method:'GET',mode:'same-origin'},respondWith:p=>{result=p}});
 await result;
-if(lookedUp.join(',')!=='backtrace-mobile-v1.0.5-r1')throw new Error('wrong cache lookup');
+if(lookedUp.join(',')!=='backtrace-mobile-v1.0.6-r1')throw new Error('wrong cache lookup');
 result=null;
 handlers.fetch({request:{url:'https://example.invalid/PocketVault/engine.js',method:'GET',mode:'same-origin'},respondWith:p=>{result=p}});
 if(result)throw new Error('other app intercepted');

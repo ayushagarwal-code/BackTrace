@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.6 - 2026-12-31
+
+- Make standalone Markdown titles searchable, preserve context for nested headings and refresh older Markdown indexes on the next scan.
+
 ## v1.0.5 — 2026-12-30
 
 - Report a previously interrupted or externally running scan as unconfirmed. Show an active scan only when this instance confirms it, and offer manual re-indexing when no other scan is running. Shared database status and previous committed entries are preserved.

@@ -676,7 +676,7 @@
     return JSON.stringify(
       {
         app: "BackTrace Mobile",
-        version: "1.0.5",
+        version: "1.0.6",
         exported_at: new Date().toISOString(),
         mode: (meta && meta.modeLabel) || "Offline Demo Library",
         searchable_items: (meta && meta.entryCount) || 0,
@@ -702,7 +702,7 @@
     var lines = [
       "# BackTrace Mobile Match Report",
       "",
-      "- **Version:** 1.0.5",
+      "- **Version:** 1.0.6",
       "- **Exported:** " + new Date().toISOString(),
       "- **Library Mode:** " + ((meta && meta.modeLabel) || "Offline Demo Library"),
       "- **Searchable Items:** " + ((meta && meta.entryCount) || 0),

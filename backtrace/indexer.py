@@ -37,7 +37,7 @@ from .security import (
     validate_registered_root,
     validate_xml_bytes,
 )
-from .store import BackTraceStore, _utc_now
+from .store import BackTraceStore, _utc_now, index_version_for
 
 SUPPORTED_EXTENSIONS: Dict[str, str] = {
     ".pdf": "pdf",
@@ -488,6 +488,7 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
 
     is_md = path.suffix.lower() in (".md", ".markdown")
     entries: List[Dict[str, Any]] = []
+    headings: List[Tuple[int, str]] = []
     cur_heading = _nice_title(path)
     cur_start = 1
     cur_buf: List[str] = []
@@ -497,8 +498,9 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
     def _flush(end_line: int) -> None:
         nonlocal sec_num
         joined = _clean_text(" ".join(cur_buf))
-        if not joined:
+        if not joined and not headings:
             return
+        prefix = " ".join(title for _, title in headings) or cur_heading
         sec_num += 1
         locator = f"Section {sec_num} (L{cur_start}-{max(cur_start, end_line)})"
         entries.append(
@@ -507,8 +509,8 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
                 "locator": locator,
                 "sort_order": sec_num,
                 "heading": cur_heading[:160],
-                "text_content": _clean_text(f"{cur_heading} {joined}"),
-                "snippet": _make_snippet(joined),
+                "text_content": _clean_text(f"{prefix} {joined}"),
+                "snippet": _make_snippet(joined or cur_heading),
                 "meta": {"line_start": cur_start, "line_end": end_line},
             }
         )
@@ -517,11 +519,15 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
         if is_md:
             match = _HEADING_MD_RE.match(line)
             if match:
-                if cur_buf:
-                    _flush(line_no - 1)
-                    cur_buf = []
-                    cur_chars = 0
+                _flush(line_no - 1)
+                cur_buf = []
+                cur_chars = 0
+                level = len(match.group(1))
+                while headings and headings[-1][0] >= level:
+                    headings.pop()
                 cur_heading = _clean_text(match.group(2))
+                # Bound repeated context for deeply nested, long titles.
+                headings.append((level, cur_heading[:256]))
                 cur_start = line_no
                 continue
         else:
@@ -536,8 +542,7 @@ def parse_text_or_markdown(path: Path) -> List[Dict[str, Any]]:
             cur_chars += len(cleaned) + bool(cur_buf)
             cur_buf.append(cleaned)
 
-    if cur_buf:
-        _flush(len(lines))
+    _flush(len(lines))
     return entries
 
 
@@ -882,7 +887,7 @@ class LibraryIndexer:
                     if (
                         not force
                         and existing is not None
-                        and int(existing.get("index_version", 1)) >= 2
+                        and int(existing.get("index_version", 1)) >= index_version_for(file_real.suffix)
                         and int(existing["size_bytes"]) == size_bytes
                         and int(existing["mtime_ns"]) == mtime_ns
                     ):
