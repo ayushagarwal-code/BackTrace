@@ -4,6 +4,8 @@
 
 Drop a screenshot, photo, or short line of text and BackTrace ranks potential matching **PDF page**, **PPTX slide**, **DOCX section**, **Markdown/HTML note**, **image**, or **sampled video time** from your own indexed folders.
 
+![BackTrace Demo](1798805388282.gif)
+
 ![BackTrace Dashboard](docs/screenshot.png)
 
 ## Quick Start (Windows `.exe` — Easiest)
